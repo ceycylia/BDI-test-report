@@ -110,7 +110,7 @@ export function EvaluationPage() {
   }
 
   return <>
-    <header className="admin-page-header"><div><p className="section-label">Evaluasi Pelatihan</p><h1>Evaluasi</h1><p className="muted">Kelola pelaksanaan dan Template Evaluasi peserta.</p><ActiveYearIndicator /></div>{tab === "campaigns" && <div className="page-header-actions"><button className="button" onClick={() => { setError(null); setDraft(emptyDraft); setCreateOpen(true); }}><Plus /> Buat Evaluasi</button></div>}</header>
+    <header className="admin-page-header"><div><p className="section-label">Evaluasi Pelatihan</p><h1>Evaluasi</h1><ActiveYearIndicator /></div>{tab === "campaigns" && <div className="page-header-actions"><button className="button" onClick={() => { setError(null); setDraft(emptyDraft); setCreateOpen(true); }}><Plus /> Buat Evaluasi</button></div>}</header>
     <nav className="section-tabs" aria-label="Bagian Evaluasi"><button className={tab === "campaigns" ? "is-active" : ""} onClick={() => setParams({})}>Pelaksanaan Evaluasi</button><button className={tab === "templates" ? "is-active" : ""} onClick={() => setParams({ tab: "templates" })}>Template Evaluasi</button></nav>
     {notice && <p className="form-message is-success" role="status">{notice}</p>}
     {error && <p className="form-message is-error" role="alert">{error}</p>}

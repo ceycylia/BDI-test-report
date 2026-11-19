@@ -22,6 +22,7 @@ import {
 } from "../../repositories/training-repository";
 import { NORMAL_TEST_MINUTES } from "../../domain/attempts/timing";
 import { getTestScheduleStatus } from "../../domain/scheduling/test-availability";
+import { postStartsBeforePre } from "../../domain/scheduling/post-schedule";
 import type { AppEnvironment } from "../../types";
 import { paginationMeta, parsePagination } from "../../http/pagination";
 import { activeFundingSource, requireCohortInFundingSource, requireSessionInFundingSource } from "../../domain/funding-source";
@@ -46,7 +47,7 @@ const createTrainingSchema = z
     activeYear: z.number().int().min(2000).max(2200).optional(),
     passingScore: z.number().min(0).max(100),
     pre: createStageScheduleSchema,
-    post: createStageScheduleSchema,
+    post: z.union([createStageScheduleSchema, z.object({ status: z.literal("FOLLOW_PRE") })]),
   });
 
 const stageScheduleSchema = z.discriminatedUnion("status", [
@@ -54,9 +55,11 @@ const stageScheduleSchema = z.discriminatedUnion("status", [
     .refine((value) => Date.parse(value.endAt) > Date.parse(value.startAt), { message: "Waktu tutup harus setelah waktu buka.", path: ["endAt"] }),
   z.object({ stage: z.enum(["PRE", "POST"]), status: z.literal("OPEN_NOW") }),
   z.object({ stage: z.enum(["PRE", "POST"]), status: z.literal("CLOSED") }),
+  z.object({ stage: z.literal("POST"), status: z.literal("FOLLOW_PRE") }),
 ]);
 
 const overlappingTestMessage = "Test untuk pelatihan, materi, dan angkatan ini sudah tersedia pada periode yang sama atau bertumpang tindih.";
+const postBeforePreMessage = "Jadwal Post-Test tidak boleh sebelum jadwal Pre-Test.";
 
 type ComparableStageSchedule = {
   mode: "MANUAL" | "SCHEDULED";
@@ -234,6 +237,11 @@ trainingRoutes.post("/", requireSameOrigin, requireCsrf, async (context) => {
     throw new HttpError(422, "TRAINING_INVALID", parsed.error.issues[0]?.message ?? "Data pelatihan tidak valid.");
   }
   const input = parsed.data;
+  const postFollowsPre = input.post.status === "FOLLOW_PRE";
+  const post = input.post.status === "FOLLOW_PRE" ? input.pre : input.post;
+  if (postStartsBeforePre(input.pre, post)) {
+    throw new HttpError(422, "POST_BEFORE_PRE", postBeforePreMessage);
+  }
   await requireCohortInFundingSource(context.env.DB, input.cohortId, activeFundingSource(context));
   const selection = await context.env.DB.prepare(
     `SELECT trainings.name AS training_name, materials.name AS material_name,
@@ -259,7 +267,7 @@ trainingRoutes.post("/", requireSameOrigin, requireCsrf, async (context) => {
     trainingId: input.trainingId,
     materialId: input.materialId,
     cohortId: input.cohortId,
-    schedules: [createComparableSchedule(input.pre), createComparableSchedule(input.post)],
+    schedules: [createComparableSchedule(input.pre), createComparableSchedule(post)],
   });
   const available = await activeQuestionCount(context.env.DB, selection.bank_id);
   if (available < 1) throw new HttpError(422, "BANK_EMPTY", "Materi ini belum memiliki soal.");
@@ -283,10 +291,11 @@ trainingRoutes.post("/", requireSameOrigin, requireCsrf, async (context) => {
     preStartAt: input.pre.status === "SCHEDULED" ? input.pre.startAt : null,
     preEndAt: input.pre.status === "SCHEDULED" ? input.pre.endAt : null,
     preManualOpen: input.pre.status === "OPEN_NOW",
-    postMode: input.post.status === "SCHEDULED" ? "SCHEDULED" : "MANUAL",
-    postStartAt: input.post.status === "SCHEDULED" ? input.post.startAt : null,
-    postEndAt: input.post.status === "SCHEDULED" ? input.post.endAt : null,
-    postManualOpen: input.post.status === "OPEN_NOW",
+    postMode: post.status === "SCHEDULED" ? "SCHEDULED" : "MANUAL",
+    postStartAt: post.status === "SCHEDULED" ? post.startAt : null,
+    postEndAt: post.status === "SCHEDULED" ? post.endAt : null,
+    postManualOpen: post.status === "OPEN_NOW",
+    postFollowsPre,
     batches: [{
       id: crypto.randomUUID(),
       number: 1,
@@ -431,6 +440,9 @@ trainingRoutes.post("/:sessionId/manual-stage", requireSameOrigin, requireCsrf, 
   if (session.status !== "ACTIVE") throw new HttpError(409, "TRAINING_NOT_ACTIVE", "Aktifkan pelatihan terlebih dahulu.");
   const mode = parsed.data.stage === "PRE" ? session.pre_mode : session.post_mode;
   if (mode !== "MANUAL") throw new HttpError(409, "SCHEDULE_IS_AUTOMATIC", "Tes ini menggunakan jadwal otomatis.");
+  if (parsed.data.stage === "POST" && session.post_follows_pre === 1) {
+    throw new HttpError(409, "POST_FOLLOWS_PRE", "Jadwal Post-Test mengikuti Pre-Test.");
+  }
   await setManualStageOpen(context.env.DB, session.id, parsed.data.stage, parsed.data.open);
   return context.json({ stage: parsed.data.stage, open: parsed.data.open });
 });
@@ -442,6 +454,28 @@ trainingRoutes.put("/:sessionId/schedule", requireSameOrigin, requireCsrf, async
   if (!session) throw new HttpError(404, "TRAINING_NOT_FOUND", "Pelatihan tidak ditemukan.");
 
   const input = parsed.data;
+  const followsPre = input.status === "FOLLOW_PRE";
+  const proposed = followsPre ? {
+    mode: session.pre_mode, manualOpen: session.pre_manual_open === 1,
+    startAt: session.pre_start_at, endAt: session.pre_end_at,
+  } : editComparableSchedule(input);
+  const preOpening = input.stage === "PRE"
+    ? input.status === "SCHEDULED" ? { status: "SCHEDULED" as const, startAt: input.startAt }
+      : { status: input.status as "OPEN_NOW" | "CLOSED" }
+    : session.pre_mode === "SCHEDULED" && session.pre_start_at
+      ? { status: "SCHEDULED" as const, startAt: session.pre_start_at }
+      : { status: session.pre_manual_open === 1 ? "OPEN_NOW" as const : "CLOSED" as const };
+  const postOpening = input.stage === "POST"
+    ? followsPre ? preOpening : input.status === "SCHEDULED"
+      ? { status: "SCHEDULED" as const, startAt: input.startAt }
+      : { status: input.status as "OPEN_NOW" | "CLOSED" }
+    : session.post_follows_pre === 1 ? preOpening
+      : session.post_mode === "SCHEDULED" && session.post_start_at
+        ? { status: "SCHEDULED" as const, startAt: session.post_start_at }
+        : { status: session.post_manual_open === 1 ? "OPEN_NOW" as const : "CLOSED" as const };
+  if (postStartsBeforePre(preOpening, postOpening)) {
+    throw new HttpError(422, "POST_BEFORE_PRE", postBeforePreMessage);
+  }
   const identity = await context.env.DB.prepare(
     `SELECT sessions.training_id,sessions.material_id,batches.cohort_id
        FROM training_sessions sessions
@@ -459,16 +493,17 @@ trainingRoutes.put("/:sessionId/schedule", requireSameOrigin, requireCsrf, async
       materialId: identity.material_id,
       cohortId: identity.cohort_id,
       excludeSessionId: session.id,
-      schedules: [editComparableSchedule(input)],
+      schedules: [proposed],
     });
   }
   await updateStageSchedule(context.env.DB, {
     sessionId: session.id,
     stage: input.stage,
-    mode: input.status === "SCHEDULED" ? "SCHEDULED" : "MANUAL",
-    manualOpen: input.status === "OPEN_NOW",
-    startAt: input.status === "SCHEDULED" ? input.startAt : null,
-    endAt: input.status === "SCHEDULED" ? input.endAt : null,
+    mode: proposed.mode,
+    manualOpen: proposed.manualOpen,
+    startAt: proposed.startAt,
+    endAt: proposed.endAt,
+    followsPre,
   });
   return context.json({ stage: input.stage, status: input.status });
 });
@@ -538,6 +573,7 @@ trainingRoutes.get("/:sessionId", async (context) => {
         endAt: session.post_end_at,
         manualOpen: session.post_manual_open === 1,
       },
+      postFollowsPre: session.post_follows_pre === 1,
     },
     batches: batches.map((batch) => ({
       id: batch.id,

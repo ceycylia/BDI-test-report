@@ -18,6 +18,7 @@ export type TrainingSessionRecord = {
   post_start_at: string | null;
   post_end_at: string | null;
   post_manual_open: number;
+  post_follows_pre: number;
   training_id: string | null;
   material_id: string | null;
   training_name: string | null;
@@ -174,6 +175,7 @@ export async function createTrainingSession(
     postStartAt: string | null;
     postEndAt: string | null;
     postManualOpen: boolean;
+    postFollowsPre: boolean;
     batches: Array<{ id: string; number: number; name: string; cohortId: string }>;
   },
 ): Promise<void> {
@@ -185,8 +187,8 @@ export async function createTrainingSession(
            id, name, slug, bank_id, question_count, duration_minutes, passing_score,
            training_start_date, training_end_date,
            pre_mode, pre_start_at, pre_end_at, pre_manual_open,
-           post_mode, post_start_at, post_end_at, post_manual_open, training_id, material_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           post_mode, post_start_at, post_end_at, post_manual_open, post_follows_pre, training_id, material_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .bind(
         input.id,
@@ -206,6 +208,7 @@ export async function createTrainingSession(
         input.postStartAt,
         input.postEndAt,
         input.postManualOpen ? 1 : 0,
+        input.postFollowsPre ? 1 : 0,
         input.trainingId,
         input.materialId,
       ),
@@ -418,11 +421,17 @@ export async function setManualStageOpen(
   stage: "PRE" | "POST",
   open: boolean,
 ): Promise<void> {
-  const column = stage === "PRE" ? "pre_manual_open" : "post_manual_open";
-  await database
-    .prepare(`UPDATE training_sessions SET ${column} = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-    .bind(open ? 1 : 0, sessionId)
-    .run();
+  if (stage === "PRE") {
+    await database.prepare(
+      `UPDATE training_sessions SET pre_manual_open = ?,
+         post_manual_open = CASE WHEN post_follows_pre = 1 THEN ? ELSE post_manual_open END,
+         updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+    ).bind(open ? 1 : 0, open ? 1 : 0, sessionId).run();
+    return;
+  }
+  await database.prepare(
+    "UPDATE training_sessions SET post_manual_open = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+  ).bind(open ? 1 : 0, sessionId).run();
 }
 
 /** Changes only whether a new attempt may be started. Existing attempts retain
@@ -436,17 +445,30 @@ export async function updateStageSchedule(
     manualOpen: boolean;
     startAt: string | null;
     endAt: string | null;
+    followsPre?: boolean;
   },
 ) {
-  const fields = input.stage === "PRE"
-    ? { mode: "pre_mode", open: "pre_manual_open", start: "pre_start_at", end: "pre_end_at" }
-    : { mode: "post_mode", open: "post_manual_open", start: "post_start_at", end: "post_end_at" };
+  if (input.stage === "PRE") {
+    await database.prepare(
+      `UPDATE training_sessions
+          SET pre_mode = ?, pre_manual_open = ?, pre_start_at = ?, pre_end_at = ?,
+              post_mode = CASE WHEN post_follows_pre = 1 THEN ? ELSE post_mode END,
+              post_manual_open = CASE WHEN post_follows_pre = 1 THEN ? ELSE post_manual_open END,
+              post_start_at = CASE WHEN post_follows_pre = 1 THEN ? ELSE post_start_at END,
+              post_end_at = CASE WHEN post_follows_pre = 1 THEN ? ELSE post_end_at END,
+              updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?`,
+    ).bind(input.mode, input.manualOpen ? 1 : 0, input.startAt, input.endAt,
+      input.mode, input.manualOpen ? 1 : 0, input.startAt, input.endAt, input.sessionId).run();
+    return;
+  }
   await database.prepare(
     `UPDATE training_sessions
-        SET ${fields.mode} = ?, ${fields.open} = ?, ${fields.start} = ?, ${fields.end} = ?,
-            updated_at = CURRENT_TIMESTAMP
+        SET post_mode = ?, post_manual_open = ?, post_start_at = ?, post_end_at = ?,
+            post_follows_pre = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?`,
-  ).bind(input.mode, input.manualOpen ? 1 : 0, input.startAt, input.endAt, input.sessionId).run();
+  ).bind(input.mode, input.manualOpen ? 1 : 0, input.startAt, input.endAt,
+    input.followsPre ? 1 : 0, input.sessionId).run();
 }
 
 export async function getTrainingDeleteImpact(database: D1Database, sessionId: string) {

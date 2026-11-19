@@ -17,14 +17,14 @@ type Catalog = {
 
 type Draft = {
   trainingId: string; materialId: string; cohortId: string; passingScore: number;
-  preMode: ScheduleMode; postMode: ScheduleMode;
+  preMode: ScheduleMode; postMode: "FOLLOW_PRE" | "SCHEDULED";
   preStartAt: string; preEndAt: string; postStartAt: string; postEndAt: string;
 };
 type ScheduleMode = "OPEN_NOW" | "SCHEDULED";
 
 const initialDraft: Draft = {
   trainingId: "", materialId: "", cohortId: "", passingScore: 80,
-  preMode: "SCHEDULED", postMode: "SCHEDULED",
+  preMode: "SCHEDULED", postMode: "FOLLOW_PRE",
   preStartAt: "", preEndAt: "", postStartAt: "", postEndAt: "",
 };
 
@@ -82,10 +82,17 @@ export function TrainingCreatePage() {
       return { status: "SCHEDULED" as const, startAt, endAt };
     }
     let pre: ReturnType<typeof schedulePayload>;
-    let post: ReturnType<typeof schedulePayload>;
+    let post: ReturnType<typeof schedulePayload> | { status: "FOLLOW_PRE" };
     try {
       pre = schedulePayload(draft.preMode, draft.preStartAt, draft.preEndAt, "Pre-Test");
-      post = schedulePayload(draft.postMode, draft.postStartAt, draft.postEndAt, "Post-Test");
+      post = draft.postMode === "FOLLOW_PRE"
+        ? { status: "FOLLOW_PRE" }
+        : schedulePayload("SCHEDULED", draft.postStartAt, draft.postEndAt, "Post-Test");
+      if (post.status === "SCHEDULED" && (pre.status === "SCHEDULED"
+        ? Date.parse(post.startAt) < Date.parse(pre.startAt)
+        : Date.parse(post.startAt) < Math.floor(Date.now() / 60_000) * 60_000)) {
+        throw new Error("Jadwal Post-Test tidak boleh sebelum jadwal Pre-Test.");
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Pengaturan waktu Test tidak valid.");
       return;
@@ -109,7 +116,7 @@ export function TrainingCreatePage() {
   }
 
   return <>
-    <header className="admin-page-header"><div><Link className="back-link" to="/admin/pelatihan">← Pelatihan/Test</Link><h1>Buat Test</h1><p>Pilih materi dan angkatan, kemudian tentukan jadwal link Pre-Test dan Post-Test.</p><ActiveYearIndicator /></div></header>
+    <header className="admin-page-header"><div><Link className="back-link" to="/admin/pelatihan">← Pelatihan/Test</Link><h1>Buat Test</h1><ActiveYearIndicator /></div></header>
     {error && <p className="form-message is-error" role="alert">{error}</p>}
     <form className="panel training-form test-create-form" onSubmit={(event) => void submit(event)}>
       <fieldset className="test-create-section"><legend><span>01</span> Informasi Test</legend><p className="test-create-section__hint">Pilih pelatihan, materi yang memiliki Bank Soal, serta angkatan peserta.</p><div className="form-grid test-create-form__grid">
@@ -119,9 +126,9 @@ export function TrainingCreatePage() {
         <label>Passing Grade<input type="number" min={0} max={100} step="0.01" required value={draft.passingScore} onChange={(event) => update("passingScore", Number(event.target.value))} /></label>
       </div>{draft.trainingId && !materials.length && <p className="form-message is-error">Pelatihan ini belum mempunyai materi dengan Bank Soal.</p>}{draft.trainingId && !cohorts.length && <p className="form-message is-error">Pelatihan ini belum mempunyai angkatan aktif.</p>}</fieldset>
       <div className="fixed-test-rule"><Clock3 /><div><strong>Durasi pengerjaan otomatis</strong><span>7 menit untuk setiap tes. Tambahan waktu maksimal 1 menit.</span></div></div>
-      <section className="test-schedule-section" aria-labelledby="test-schedule-title"><div className="test-schedule-section__heading"><span>02</span><div><h2 id="test-schedule-title">Jadwal Pelaksanaan</h2><p>Pre-Test dan Post-Test dapat memakai mode akses yang berbeda.</p></div></div><div className="test-schedule-grid">
+      <section className="test-schedule-section" aria-labelledby="test-schedule-title"><div className="test-schedule-section__heading"><span>02</span><div><h2 id="test-schedule-title">Jadwal Pelaksanaan</h2><p>Post-Test dapat mengikuti Pre-Test atau memakai jadwal sendiri.</p></div></div><div className="test-schedule-grid">
         <fieldset><legend><CalendarClock /> Pre-Test</legend><ScheduleModeControl value={draft.preMode} onChange={(value) => update("preMode", value)} label="Pre-Test" />{draft.preMode === "SCHEDULED" ? <div className="test-schedule-fields"><label>Tanggal dan jam buka<DateTimeInput required value={draft.preStartAt} onValueChange={(value) => update("preStartAt", value)} aria-label="Tanggal buka Pre-Test" /></label><label>Tanggal dan jam tutup<DateTimeInput required value={draft.preEndAt} onValueChange={(value) => update("preEndAt", value)} aria-label="Tanggal tutup Pre-Test" /></label></div> : <p className="test-schedule-open-note">Pre-Test langsung terbuka setelah disimpan dan tetap terbuka sampai ditutup manual.</p>}</fieldset>
-        <fieldset><legend><CalendarClock /> Post-Test</legend><ScheduleModeControl value={draft.postMode} onChange={(value) => update("postMode", value)} label="Post-Test" />{draft.postMode === "SCHEDULED" ? <div className="test-schedule-fields"><label>Tanggal dan jam buka<DateTimeInput required value={draft.postStartAt} onValueChange={(value) => update("postStartAt", value)} aria-label="Tanggal buka Post-Test" /></label><label>Tanggal dan jam tutup<DateTimeInput required value={draft.postEndAt} onValueChange={(value) => update("postEndAt", value)} aria-label="Tanggal tutup Post-Test" /></label></div> : <p className="test-schedule-open-note">Post-Test langsung terbuka setelah disimpan dan tetap terbuka sampai ditutup manual.</p>}</fieldset>
+        <fieldset><legend><CalendarClock /> Post-Test</legend><div className="schedule-mode-control" role="group" aria-label="Jadwal Post-Test"><button type="button" className={draft.postMode === "FOLLOW_PRE" ? "is-active" : ""} aria-pressed={draft.postMode === "FOLLOW_PRE"} onClick={() => update("postMode", "FOLLOW_PRE")}>Mengikuti Pre-Test</button><button type="button" className={draft.postMode === "SCHEDULED" ? "is-active" : ""} aria-pressed={draft.postMode === "SCHEDULED"} onClick={() => update("postMode", "SCHEDULED")}>Set Jadwal</button></div>{draft.postMode === "SCHEDULED" ? <div className="test-schedule-fields"><label>Tanggal dan jam buka<DateTimeInput required value={draft.postStartAt} onValueChange={(value) => update("postStartAt", value)} aria-label="Tanggal buka Post-Test" /></label><label>Tanggal dan jam tutup<DateTimeInput required value={draft.postEndAt} onValueChange={(value) => update("postEndAt", value)} aria-label="Tanggal tutup Post-Test" /></label></div> : <p className="test-schedule-open-note">Waktu buka dan tutup mengikuti Pre-Test. Peserta tetap harus menyelesaikan Pre-Test terlebih dahulu.</p>}{error === "Jadwal Post-Test tidak boleh sebelum jadwal Pre-Test." && <p className="form-message is-error" role="alert">{error}</p>}</fieldset>
       </div></section>
       {selectedMaterial && <p className="test-bank-note">Bank Soal mengikuti materi <strong>{selectedMaterial.materialName}</strong> dan menggunakan {selectedMaterial.activeQuestionCount + selectedMaterial.inactiveQuestionCount} soal.</p>}
       <div className="form-actions test-create-form__actions"><Link className="button button--secondary" to="/admin/pelatihan">Batal</Link><button className="button" type="submit" disabled={submitting || !draft.trainingId || !draft.materialId || !draft.cohortId}>{submitting ? "Menyimpan…" : "Simpan Test"}</button></div>

@@ -10,7 +10,7 @@ import { ModalPortal } from "../../components/ui/ModalPortal";
 import { IconActionButton } from "../../components/ui/IconActionButton";
 import { ActiveYearIndicator, useActiveYear, withActiveYear } from "../../features/active-year/ActiveYearProvider";
 
-type ScheduleStatus = "SCHEDULED" | "OPEN_NOW" | "CLOSED";
+type ScheduleStatus = "SCHEDULED" | "OPEN_NOW" | "CLOSED" | "FOLLOW_PRE";
 type ScheduleEditor = { stage: "PRE" | "POST"; status: ScheduleStatus; startAt: string; endAt: string };
 type PackageGenerator = { regenerate: boolean; questionCount: string };
 type GeneratedQuestion = { id: string; question_text: string; option_a: string; option_b: string; option_c: string; option_d: string; correct_option_key: string };
@@ -36,6 +36,7 @@ export function TrainingDetailPage() {
   const [deleteImpact, setDeleteImpact] = useState<{ name: string; participantCount: number; attemptCount: number; answerCount: number } | null>(null);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [scheduleEditor, setScheduleEditor] = useState<ScheduleEditor | null>(null);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [packageGenerator, setPackageGenerator] = useState<PackageGenerator | null>(null);
   const [questionViewer, setQuestionViewer] = useState<{ batchName: string; questions: GeneratedQuestion[] } | null>(null);
 
@@ -106,9 +107,11 @@ export function TrainingDetailPage() {
   function editSchedule(stage: "PRE" | "POST") {
     if (!session) return;
     const schedule = stage === "PRE" ? session.pre : session.post;
+    setScheduleError(null);
     setScheduleEditor({
       stage,
-      status: schedule.mode === "SCHEDULED" ? "SCHEDULED" : schedule.manualOpen ? "OPEN_NOW" : "CLOSED",
+      status: stage === "POST" && session.postFollowsPre ? "FOLLOW_PRE"
+        : schedule.mode === "SCHEDULED" ? "SCHEDULED" : schedule.manualOpen ? "OPEN_NOW" : "CLOSED",
       startAt: schedule.startAt ? formatDateTimeForDisplay(schedule.startAt) : "",
       endAt: schedule.endAt ? formatDateTimeForDisplay(schedule.endAt) : "",
     });
@@ -116,14 +119,25 @@ export function TrainingDetailPage() {
 
   async function saveSchedule(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!scheduleEditor) return;
+    if (!scheduleEditor || !session) return;
     const startAt = formatDateTimeForApi(scheduleEditor.startAt);
     const endAt = formatDateTimeForApi(scheduleEditor.endAt);
     if (scheduleEditor.status === "SCHEDULED" && (!startAt || !endAt || Date.parse(endAt) <= Date.parse(startAt))) {
-      setError("Waktu tutup harus setelah waktu buka dan seluruh tanggal/jam harus valid.");
+      setScheduleError("Waktu tutup harus setelah waktu buka dan seluruh tanggal/jam harus valid.");
       return;
     }
-    setBusy(true); setError(null);
+    if (scheduleEditor.status === "SCHEDULED" && startAt) {
+      const preStart = scheduleEditor.stage === "PRE" ? startAt : session.pre.startAt;
+      const postStart = scheduleEditor.stage === "POST" ? startAt : session.post.startAt;
+      const postIsIndependent = scheduleEditor.stage === "POST" || !session.postFollowsPre;
+      if (postIsIndependent && postStart && (preStart
+        ? Date.parse(postStart) < Date.parse(preStart)
+        : scheduleEditor.stage === "POST" && session.pre.manualOpen && Date.parse(postStart) < Math.floor(Date.now() / 60_000) * 60_000)) {
+        setScheduleError("Jadwal Post-Test tidak boleh sebelum jadwal Pre-Test.");
+        return;
+      }
+    }
+    setBusy(true); setScheduleError(null);
     try {
       await adminMutation(`/api/admin/training/${sessionId}/schedule`, {
         method: "PUT",
@@ -134,7 +148,7 @@ export function TrainingDetailPage() {
       await reload();
       setScheduleEditor(null);
       setMessage(`${scheduleEditor.stage === "PRE" ? "Jadwal Pre-Test" : "Jadwal Post-Test"} berhasil diperbarui.`);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Jadwal Test gagal disimpan."); }
+    } catch (reason) { setScheduleError(reason instanceof Error ? reason.message : "Jadwal Test gagal disimpan."); }
     finally { setBusy(false); }
   }
 
@@ -183,10 +197,10 @@ export function TrainingDetailPage() {
       {(["PRE", "POST"] as const).map((stage) => {
         const schedule = stage === "PRE" ? session.pre : session.post;
         const statusLabel = schedule.mode === "SCHEDULED" ? "Terjadwal" : schedule.manualOpen ? "Buka Sekarang" : "Tutup";
-        return <article className="panel" key={stage}><span>{stage === "PRE" ? "Pre-Test" : "Post-Test"}</span><strong>{statusLabel}</strong>{schedule.mode === "SCHEDULED" && <small>{formatDateTimeForDisplay(schedule.startAt)} – {formatDateTimeForDisplay(schedule.endAt)}</small>}<IconActionButton action="edit" label={`Edit Jadwal ${stage === "PRE" ? "Pre-Test" : "Post-Test"}`} disabled={busy} onClick={() => editSchedule(stage)} /></article>;
+        return <article className="panel" key={stage}><span>{stage === "PRE" ? "Pre-Test" : "Post-Test"}</span><strong>{statusLabel}</strong>{stage === "POST" && session.postFollowsPre && <small>Mengikuti Pre-Test</small>}{schedule.mode === "SCHEDULED" && <small>{formatDateTimeForDisplay(schedule.startAt)} – {formatDateTimeForDisplay(schedule.endAt)}</small>}<IconActionButton action="edit" label={`Edit Jadwal ${stage === "PRE" ? "Pre-Test" : "Post-Test"}`} disabled={busy} onClick={() => editSchedule(stage)} /></article>;
       })}
     </section>
-    {scheduleEditor && <ModalPortal onClose={() => setScheduleEditor(null)} blocked={busy}><section className="participant-modal schedule-editor-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-editor-title"><header className="participant-modal__header"><div><p className="section-label">Pengaturan Link Test</p><h2 id="schedule-editor-title">Edit Jadwal {scheduleEditor.stage === "PRE" ? "Pre-Test" : "Post-Test"}</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup edit jadwal" disabled={busy} onClick={() => setScheduleEditor(null)}><X /></button></header><form className="participant-modal__form" onSubmit={(event) => void saveSchedule(event)}><label>Status<select value={scheduleEditor.status} onChange={(event) => setScheduleEditor((current) => current ? { ...current, status: event.target.value as ScheduleStatus } : current)}><option value="SCHEDULED">Terjadwal</option><option value="OPEN_NOW">Buka Sekarang</option><option value="CLOSED">Tutup</option></select></label>{scheduleEditor.status === "SCHEDULED" && <div className="schedule-editor-fields"><label>Tanggal/Jam Buka<DateTimeInput required value={scheduleEditor.startAt} onValueChange={(value) => setScheduleEditor((current) => current ? { ...current, startAt: value } : current)} aria-label="Tanggal dan jam buka" /></label><label>Tanggal/Jam Tutup<DateTimeInput required value={scheduleEditor.endAt} onValueChange={(value) => setScheduleEditor((current) => current ? { ...current, endAt: value } : current)} aria-label="Tanggal dan jam tutup" /></label></div>}<p className="muted">Perubahan ini hanya mengatur link untuk memulai. Attempt peserta yang sudah berjalan tetap berlangsung sampai deadline-nya.</p><footer className="participant-modal__actions"><button type="button" className="button button--secondary" disabled={busy} onClick={() => setScheduleEditor(null)}>Batal</button><button className="button" disabled={busy}>{busy ? "Menyimpan…" : "Simpan Jadwal"}</button></footer></form></section></ModalPortal>}
+    {scheduleEditor && <ModalPortal onClose={() => setScheduleEditor(null)} blocked={busy}><section className="participant-modal schedule-editor-modal" role="dialog" aria-modal="true" aria-labelledby="schedule-editor-title"><header className="participant-modal__header"><div><p className="section-label">Pengaturan Link Test</p><h2 id="schedule-editor-title">Edit Jadwal {scheduleEditor.stage === "PRE" ? "Pre-Test" : "Post-Test"}</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup edit jadwal" disabled={busy} onClick={() => setScheduleEditor(null)}><X /></button></header><form className="participant-modal__form" onSubmit={(event) => void saveSchedule(event)}><label>Status<select value={scheduleEditor.status} onChange={(event) => { setScheduleError(null); setScheduleEditor((current) => current ? { ...current, status: event.target.value as ScheduleStatus } : current); }}>{scheduleEditor.stage === "POST" && <option value="FOLLOW_PRE">Mengikuti Pre-Test</option>}<option value="SCHEDULED">Terjadwal</option><option value="OPEN_NOW">Buka Sekarang</option><option value="CLOSED">Tutup</option></select></label>{scheduleEditor.status === "SCHEDULED" && <div className="schedule-editor-fields"><label>Tanggal/Jam Buka<DateTimeInput required value={scheduleEditor.startAt} onValueChange={(value) => setScheduleEditor((current) => current ? { ...current, startAt: value } : current)} aria-label="Tanggal dan jam buka" /></label><label>Tanggal/Jam Tutup<DateTimeInput required value={scheduleEditor.endAt} onValueChange={(value) => setScheduleEditor((current) => current ? { ...current, endAt: value } : current)} aria-label="Tanggal dan jam tutup" /></label></div>}{scheduleEditor.status === "FOLLOW_PRE" && <p className="muted">Waktu buka dan tutup Post-Test akan mengikuti Pre-Test.</p>}{scheduleError && <p className="form-message is-error" role="alert">{scheduleError}</p>}<p className="muted">Perubahan ini hanya mengatur link untuk memulai. Attempt peserta yang sudah berjalan tetap berlangsung sampai deadline-nya.</p><footer className="participant-modal__actions"><button type="button" className="button button--secondary" disabled={busy} onClick={() => setScheduleEditor(null)}>Batal</button><button className="button" disabled={busy}>{busy ? "Menyimpan…" : "Simpan Jadwal"}</button></footer></form></section></ModalPortal>}
     <section className="panel public-link-panel"><div><span>Link peserta</span><code>{window.location.origin}/t/{session.slug}</code></div></section>
     <section className="panel danger-zone"><div><p className="section-label">Penghapusan data</p><h2>Hapus pelatihan dan seluruh hasil</h2><p>Bank Soal, gambar R2, dan statistik penggunaan soal tetap dipertahankan.</p></div>{!deleteImpact ? <button className="button danger-button" onClick={() => void loadDeleteImpact()}>Tinjau penghapusan</button> : <div className="delete-confirmation"><p><strong>{deleteImpact.participantCount}</strong> peserta, <strong>{deleteImpact.attemptCount}</strong> attempt, dan <strong>{deleteImpact.answerCount}</strong> detail jawaban akan dihapus dan tidak dapat dikembalikan.</p><label>Ketik <strong>{deleteImpact.name}</strong><input value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} /></label><div className="button-row"><button className="button button--secondary" onClick={() => { setDeleteImpact(null); setDeleteConfirmation(""); }}>Batal</button><button className="button danger-button" disabled={busy || deleteConfirmation !== deleteImpact.name} onClick={() => void removeTraining()}>Hapus seluruh data</button></div></div>}</section>
   </>;

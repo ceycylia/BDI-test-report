@@ -4,6 +4,7 @@ import { adminMutation, adminQuery, AdminApiError } from "../../features/admin-a
 import { fundingSourceLabel } from "../../features/funding-source/funding-source";
 import { ConfirmDeleteModal } from "../ui/ConfirmDeleteModal";
 import { ModalPortal } from "../ui/ModalPortal";
+import { SearchableSelect } from "../ui/SearchableSelect";
 
 type Cohort = { id: string; training_id: string; name: string; funding_source: "RUPIAH_MURNI" | "PNBP" };
 type LinkRow = {
@@ -70,7 +71,7 @@ export function ParticipantLinksModal({ trainings, cohorts, year, onClose }: {
         <header className="participant-modal__header"><div><p className="section-label">Pendaftaran peserta</p><h2 id="participant-links-title">Link Peserta</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup link peserta" disabled={busy} onClick={onClose}><X /></button></header>
         <div className="participant-modal__form form-stack">
           <form className="participant-links-form" onSubmit={(event) => void create(event)}>
-            <label>Pelatihan<select required value={trainingId} onChange={(event) => { setTrainingId(event.target.value); setCohortId(""); setSelected(null); }}><option value="">Pilih pelatihan</option>{trainings.map((training) => <option key={training.id} value={training.id}>{training.name}</option>)}</select></label>
+            <label>Pelatihan<SearchableSelect required value={trainingId} placeholder="Ketik atau pilih pelatihan" options={trainings.map((training) => ({ value: training.id, label: training.name }))} onValueChange={(value) => { setTrainingId(value); setCohortId(""); setSelected(null); }} /></label>
             <label>Angkatan<select required disabled={!trainingId} value={cohortId} onChange={(event) => { setCohortId(event.target.value); setSelected(null); }}><option value="">Pilih angkatan</option>{cohorts.filter((cohort) => cohort.training_id === trainingId).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name} · {fundingSourceLabel(cohort.funding_source)}</option>)}</select></label>
             <button className="button" disabled={busy || !cohortId}><Link2 />{busy ? "Menyiapkan…" : "Buat Link"}</button>
           </form>

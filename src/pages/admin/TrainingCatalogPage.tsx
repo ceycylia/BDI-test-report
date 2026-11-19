@@ -388,10 +388,6 @@ export function TrainingCatalogPage() {
         <div>
           <p className="section-label">Master data</p>
           <h1>Pelatihan & Mata Diklat</h1>
-          <p className="page-description">
-            Kelola struktur pelatihan dan mata diklat sebelum membuat angkatan,
-            peserta, atau pelaksanaan tes.
-          </p>
         </div>
       </header>
       {message && <p className="form-message is-success">{message}</p>}
