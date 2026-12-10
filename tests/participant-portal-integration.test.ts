@@ -71,12 +71,21 @@ describe("pendaftaran peserta dengan D1 lokal", () => {
     expect(first.status).toBe(200);
     const repeated = await app.request("http://localhost/api/public/participants/registration/token-one", { method: "POST", headers, body: registrationBody("Nama Salah", "2171128", { birthPlace: "Batam", address: "Alamat baru" }) }, env);
     expect(repeated.status).toBe(200);
-    expect((await repeated.json() as { participant: { name: string } }).participant.name).toBe("Cici");
+    expect((await repeated.json() as { participant: { name: string } }).participant.name).toBe("CICI");
+    expect(sqlite.prepare("SELECT name,normalized_name FROM participant_profiles WHERE cohort_id='c1'").get()).toMatchObject({ name: "CICI", normalized_name: "cici" });
     expect(sqlite.prepare("SELECT COUNT(*) n FROM participant_profiles WHERE cohort_id='c1'").get()).toMatchObject({ n: 1 });
     expect(sqlite.prepare("SELECT birth_place,address FROM participant_profiles WHERE cohort_id='c1'").get()).toMatchObject({ birth_place: "Medan", address: "Alamat baru" });
     const dashboard = await app.request("http://localhost/api/public/participants/dashboard", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ name: "Nama Salah", nik: "2171128" }) }, env);
     expect(dashboard.status).toBe(200);
-    expect((await dashboard.json() as { participant: { name: string } }).participant.name).toBe("Cici");
+    expect((await dashboard.json() as { participant: { name: string } }).participant.name).toBe("CICI");
+    for (const name of ["cici", "CiCi", "CICI"]) {
+      const login = await app.request("http://localhost/api/public/participants/dashboard", {
+        method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ name, nik: "2171128" }),
+      }, env);
+      expect(login.status).toBe(200);
+      expect((await login.json() as { participant: { name: string } }).participant.name).toBe("CICI");
+    }
     sqlite.close();
   });
 
@@ -97,7 +106,7 @@ describe("pendaftaran peserta dengan D1 lokal", () => {
     const headers = { Origin: "http://localhost" };
     await app.request("http://localhost/api/public/participants/registration/token-one", { method: "POST", headers, body: registrationBody("Cici RM", "2171128") }, env);
     await app.request("http://localhost/api/public/participants/registration/token-two", { method: "POST", headers, body: registrationBody("Cici PNBP", "2171128") }, env);
-    expect(sqlite.prepare("SELECT cohort_id,name FROM participant_profiles ORDER BY cohort_id").all()).toMatchObject([{ cohort_id: "c1", name: "Cici RM" }, { cohort_id: "c2", name: "Cici PNBP" }]);
+    expect(sqlite.prepare("SELECT cohort_id,name FROM participant_profiles ORDER BY cohort_id").all()).toMatchObject([{ cohort_id: "c1", name: "CICI RM" }, { cohort_id: "c2", name: "CICI PNBP" }]);
     const dashboard = await app.request("http://localhost/api/public/participants/dashboard", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },

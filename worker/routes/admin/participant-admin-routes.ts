@@ -1,3 +1,6 @@
+import { documentEligibilityCte, documentEligibilitySql, graduationStatusSql } from "../../domain/participants/cohort-requirements";
+import { certificateWorkspaceRoutes, loadWorkspace } from "./certificate-workspace-routes";
+import { renderWorkspaceCertificate, type CertificateSnapshot } from "../../domain/certificates/workspace-pdf";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import * as XLSX from "xlsx";
@@ -27,11 +30,11 @@ import {
 } from "../../domain/participants/normalize-name";
 import { maskNik, normalizeNik } from "../../domain/participants/normalize-nik";
 import { parseImportedNik } from "../../domain/participants/import-validation";
+import { participantImportPreviewRows } from "../../domain/participants/import-preview";
 import { createXlsx } from "../../export/xlsx";
 import { formatDateForDisplay } from "../../domain/dates/date-format";
 import {
   A4_LANDSCAPE,
-  certificateLayout,
   mm,
 } from "../../domain/certificates/print-layout";
 import {
@@ -43,6 +46,7 @@ import { activeFundingSource, requireCohortInFundingSource, requireParticipantRe
 
 export const participantAdminRoutes = new Hono<AppEnvironment>();
 participantAdminRoutes.use("*", requireAdmin);
+participantAdminRoutes.route("/document-settings", certificateWorkspaceRoutes);
 
 const trainingInput = z.object({
   name: z.string().trim().min(3).max(200),
@@ -59,38 +63,6 @@ const materialStatusInput = z.object({
   isActive: z.boolean(),
 });
 
-// Completion is evaluated against the current set of active mata diklat only.
-// A training without any active mata diklat is deliberately never eligible.
-const documentEligibilityCte = `WITH scores AS (
-  SELECT p.profile_id,
-         MAX(CASE WHEN a.stage <> 'PRE' AND a.status = 'SUBMITTED' THEN a.score END) AS final_score,
-         MAX(s.passing_score) AS passing_score
-  FROM participants p
-  JOIN attempts a ON a.participant_id = p.id
-  JOIN training_sessions s ON s.id = a.training_session_id
-  WHERE p.profile_id IS NOT NULL
-  GROUP BY p.profile_id
-), active_material_counts AS (
-  SELECT training_id, COUNT(*) AS active_material_count
-  FROM training_materials
-  WHERE is_active = 1
-  GROUP BY training_id
-), completed_active_material_counts AS (
-  SELECT profiles.id AS profile_id, COUNT(DISTINCT sessions.material_id) AS completed_active_material_count
-  FROM participant_profiles profiles
-  JOIN training_sessions sessions ON sessions.training_id = profiles.training_id
-    AND sessions.material_id IS NOT NULL
-  JOIN training_materials materials ON materials.id = sessions.material_id AND materials.is_active = 1
-  JOIN batches ON batches.training_session_id = sessions.id AND batches.cohort_id = profiles.cohort_id
-  JOIN participants p ON p.batch_id = batches.id AND p.profile_id = profiles.id
-  JOIN attempts a ON a.participant_id = p.id AND a.training_session_id = sessions.id
-    AND a.stage <> 'PRE' AND a.status = 'SUBMITTED'
-  GROUP BY profiles.id
-)`;
-
-const documentEligibilitySql = `COALESCE(active_material_counts.active_material_count, 0) > 0
-  AND COALESCE(completed_active_material_counts.completed_active_material_count, 0) >= active_material_counts.active_material_count
-  AND scores.final_score >= scores.passing_score`;
 const materialImportInput = z.object({
   trainingId: z.string().min(1),
   rows: z
@@ -607,7 +579,7 @@ participantAdminRoutes.put(
     );
     const unitCode = parsed.data.unitCode?.trim() || null;
     const current = await c.env.DB.prepare(
-      `SELECT training_id,sort_order,EXISTS(SELECT 1 FROM question_banks WHERE material_id=training_materials.id) has_bank FROM training_materials WHERE id=?`
+      `SELECT training_id,sort_order,(EXISTS(SELECT 1 FROM question_banks WHERE material_id=training_materials.id) OR EXISTS(SELECT 1 FROM cohort_required_materials WHERE material_id=training_materials.id)) has_bank FROM training_materials WHERE id=?`
     )
       .bind(id)
       .first<{ training_id: string; sort_order: number; has_bank: number }>();
@@ -617,7 +589,7 @@ participantAdminRoutes.put(
       throw new HttpError(
         409,
         "MATERIAL_IN_USE",
-        "Materi yang sudah memiliki Bank Soal tidak dapat dipindah ke pelatihan lain."
+        "Materi yang sudah digunakan oleh Bank Soal atau persyaratan angkatan tidak dapat dipindah ke pelatihan lain."
       );
     const conflict = await c.env.DB.prepare(
       `SELECT id,sort_order FROM training_materials WHERE training_id=? AND sort_order=? AND id<>?`
@@ -690,7 +662,7 @@ participantAdminRoutes.delete(
   requireCsrf,
   async (c) => {
     const deps = await c.env.DB.prepare(
-      `SELECT EXISTS(SELECT 1 FROM question_banks WHERE material_id=?) used`
+      `SELECT (EXISTS(SELECT 1 FROM question_banks WHERE material_id=?1) OR EXISTS(SELECT 1 FROM cohort_required_materials WHERE material_id=?1)) used`
     )
       .bind(c.req.param("id"))
       .first<{ used: number }>();
@@ -698,7 +670,7 @@ participantAdminRoutes.delete(
       throw new HttpError(
         409,
         "MATERIAL_IN_USE",
-        "Materi sudah memiliki Bank Soal dan tidak dapat dihapus."
+        "Materi sudah digunakan oleh Bank Soal atau persyaratan angkatan dan tidak dapat dihapus."
       );
     await c.env.DB.prepare(`DELETE FROM training_materials WHERE id=?`)
       .bind(c.req.param("id"))
@@ -1446,29 +1418,25 @@ participantAdminRoutes.get("/participants-template", async () => {
     {
       name: "Data Peserta",
       rows: [
-        ["No", "Nama Lengkap", "NIK", "Tempat Lahir", "Tanggal Lahir", "Alamat"],
-        [1, "Ade Febriyanti", "1271054102860002", "Medan", "1986-02-01", "Jl. Industri No. 1, Medan"],
-        [2, "Budi Santoso", "1271051206880001", "Medan", "1988-06-12", "Jl. Pembangunan No. 2, Medan"],
-        [3, "Citra Lestari", "1271055501950003", "Binjai", "1995-01-15", "Jl. Merdeka No. 3, Binjai"],
-        [4, "Dedi Irawan", "1271051205800004", "Deli Serdang", "1980-05-12", "Jl. Besar No. 4, Deli Serdang"],
-        [5, "Eka Putri", "1271054001970005", "Medan", "1997-01-01", "Jl. Karya No. 5, Medan"],
+        ["No", "Nama", "Nomor KTP / NIK", "Tempat, Tanggal Lahir", "Alamat Lengkap"],
+        [1, "Contoh Peserta Satu", "0000000000000001", "Kota Contoh, 1 Januari 2000", "Alamat contoh satu"],
+        [2, "Contoh Peserta Dua", "0000000000000002", "Kota Contoh, 2 Februari 2001", "Alamat contoh dua"],
       ],
       textColumns: [2],
-      dateColumns: [4],
-      columnWidths: [8, 28, 22, 22, 18, 45],
+      columnWidths: [8, 28, 22, 34, 45],
     },
     {
       name: "Petunjuk",
       rows: [
         ["Petunjuk Import Peserta", "Keterangan"],
-        ["Nama Lengkap", "Wajib. Isi sesuai identitas peserta."],
+        ["Nama", "Wajib. Isi sesuai identitas peserta."],
         [
-          "NIK",
+          "Nomor KTP / NIK",
           "Wajib. Tepat 16 digit angka dan disimpan sebagai Teks. Tidak perlu menambahkan tanda apostrof.",
         ],
-        ["Tempat Lahir", "Opsional pada upload awal. Nilai terbaru yang terisi akan memperbarui data lama."],
-        ["Tanggal Lahir", "Opsional pada upload awal. Jika diisi, gunakan format DD/MM/YYYY."],
-        ["Alamat", "Opsional pada upload awal. Nilai terbaru yang terisi akan memperbarui data lama."],
+        ["Tempat, Tanggal Lahir", "Wajib. Pisahkan tempat dan tanggal dengan satu koma, misalnya Kota Contoh, 1 Januari 2000."],
+        ["Alamat Lengkap", "Opsional pada upload awal. Nilai terbaru yang terisi akan memperbarui data lama."],
+        ["Contoh data", "Ganti seluruh baris contoh dengan data peserta sebelum upload."],
         [
           "Pelatihan & Angkatan",
           "Tidak perlu ditulis di Excel. Pilih di aplikasi sebelum preview.",
@@ -1492,43 +1460,6 @@ participantAdminRoutes.get("/participants-template", async () => {
     },
   });
 });
-
-function validCalendarDate(year: number, month: number, day: number) {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-function formatCalendarDate(year: number, month: number, day: number) {
-  return validCalendarDate(year, month, day)
-    ? `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(
-        2,
-        "0"
-      )}`
-    : "";
-}
-function excelDate(value: unknown) {
-  if (value instanceof Date)
-    return formatCalendarDate(
-      value.getFullYear(),
-      value.getMonth() + 1,
-      value.getDate()
-    );
-  if (typeof value === "number") {
-    const date = XLSX.SSF.parse_date_code(value);
-    return date ? formatCalendarDate(date.y, date.m, date.d) : "";
-  }
-  const text = String(value ?? "").trim();
-  const iso = text.match(/^(\d{4})[-/]([01]?\d)[-/]([0-3]?\d)$/);
-  if (iso)
-    return formatCalendarDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  const local = text.match(/^([0-3]?\d)[-/]([01]?\d)[-/](\d{4})$/);
-  return local
-    ? formatCalendarDate(Number(local[3]), Number(local[2]), Number(local[1]))
-    : "";
-}
 
 participantAdminRoutes.post(
   "/participants/import-preview",
@@ -1558,7 +1489,6 @@ participantAdminRoutes.post(
         .all<{ id: string; nik: string }>()
     ).results;
     const existing = new Map(existingRows.map((row) => [normalizeNik(row.nik), row.id]));
-    const fileNiks = new Set<string>();
     let workbook: XLSX.WorkBook;
     try {
       workbook = XLSX.read(await file.arrayBuffer(), {
@@ -1572,44 +1502,14 @@ participantAdminRoutes.post(
         "File Excel tidak dapat dibaca."
       );
     }
-    const sheet = workbook.Sheets[workbook.SheetNames[0]!];
+    const sheet = workbook.Sheets["Data Peserta"] ?? workbook.Sheets[workbook.SheetNames[0]!];
     if (!sheet)
       throw new HttpError(
         422,
         "FILE_INVALID",
         "Sheet data peserta tidak ditemukan."
       );
-    const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
-      defval: "",
-      raw: true,
-    });
-    const rows = raw.map((record, index) => {
-      const name = String(record["Nama Lengkap"] ?? "").trim();
-      const parsedNik = parseImportedNik(record.NIK);
-      const nik = parsedNik.nik;
-      const birthPlace = String(record["Tempat Lahir"] ?? "").trim();
-      const rawBirthDate = record["Tanggal Lahir"];
-      const birthDate = excelDate(rawBirthDate);
-      const address = String(record.Alamat ?? "").trim();
-      const errors: string[] = [];
-      if (!name) errors.push("Nama kosong");
-      if (!nik) errors.push("NIK wajib");
-      else if (parsedNik.error) errors.push(parsedNik.error);
-      else if (!/^\d{16}$/u.test(nik)) errors.push("NIK harus 16 digit angka");
-      if (String(rawBirthDate ?? "").trim() && !birthDate) errors.push("Tanggal lahir tidak valid");
-      if (nik && fileNiks.has(nik)) errors.push("NIK duplikat dalam file");
-      if (nik) fileNiks.add(nik);
-      return {
-        row: index + 2,
-        name,
-        nik,
-        birthPlace,
-        birthDate,
-        address,
-        action: nik && existing.has(nik) ? "UPDATE" : "CREATE",
-        errors,
-      };
-    });
+    const rows = participantImportPreviewRows(sheet, existing);
     return c.json({ rows });
   }
 );
@@ -1817,14 +1717,13 @@ participantAdminRoutes.get("/certificates", async (c) => {
   const cte = `${documentEligibilityCte}, certificate_rows AS (
     SELECT profiles.id participant_id,profiles.name,profiles.nik,profiles.training_id,profiles.cohort_id,
       trainings.name training_name,cohorts.name cohort_name,cohorts.funding_source,SUBSTR(cohorts.start_date,1,4) training_year,
-      scores.final_score,scores.passing_score,CASE WHEN ${documentEligibilitySql} THEN 'LULUS' ELSE 'BELUM_LULUS' END graduation_status,
+      scores.final_score,scores.passing_score,${graduationStatusSql} graduation_status,
       certificates.id certificate_id,certificates.certificate_number,certificates.status certificate_status,
+      CASE WHEN certificates.pdf_key IS NOT NULL AND certificates.back_pdf_key IS NOT NULL THEN 1 ELSE 0 END has_legacy_pdf,
       completion_letters.id completion_letter_id,completion_letters.completion_letter_number,
       profiles.created_at,profiles.rowid source_rowid
     FROM participant_profiles profiles JOIN trainings ON trainings.id=profiles.training_id JOIN training_cohorts cohorts ON cohorts.id=profiles.cohort_id
     LEFT JOIN scores ON scores.profile_id=profiles.id
-    LEFT JOIN active_material_counts ON active_material_counts.training_id=profiles.training_id
-    LEFT JOIN completed_active_material_counts ON completed_active_material_counts.profile_id=profiles.id
     LEFT JOIN certificates ON certificates.participant_profile_id=profiles.id
     LEFT JOIN completion_letters ON completion_letters.participant_profile_id=profiles.id
   )`;
@@ -1859,8 +1758,6 @@ participantAdminRoutes.get("/certificates/numbering-targets", async (c) => {
             certificates.certificate_number,completion_letters.completion_letter_number
      FROM participant_profiles profiles JOIN training_cohorts cohorts ON cohorts.id=profiles.cohort_id
      JOIN scores ON scores.profile_id=profiles.id
-     LEFT JOIN active_material_counts ON active_material_counts.training_id=profiles.training_id
-     LEFT JOIN completed_active_material_counts ON completed_active_material_counts.profile_id=profiles.id
      LEFT JOIN certificates ON certificates.participant_profile_id=profiles.id
      LEFT JOIN completion_letters ON completion_letters.participant_profile_id=profiles.id
      WHERE ${conditions.join(" AND ")} AND ${documentEligibilitySql}
@@ -2057,17 +1954,6 @@ function presentationCase(value: unknown) {
   const text = String(value ?? "").trim();
   return text && text === upperName(text) ? titleCase(text) : text;
 }
-function certificateTrainingTitle(training: unknown, cohort: unknown) {
-  const trainingName = presentationCase(training);
-  const cohortName = presentationCase(cohort);
-  const labelledTraining = /^pelatihan\b/iu.test(trainingName)
-    ? trainingName
-    : `Pelatihan ${trainingName}`;
-  const labelledCohort = /^angkatan\b/iu.test(cohortName)
-    ? cohortName
-    : `Angkatan ${cohortName}`;
-  return `${labelledTraining} ${labelledCohort}`.trim();
-}
 function upperName(value: unknown) {
   return String(value ?? "").trim().toLocaleUpperCase("id-ID");
 }
@@ -2101,13 +1987,12 @@ async function certificateData(db: D1Database, profileId: string) {
               (SELECT COALESCE(SUM(jp),0) FROM training_materials WHERE training_id=t.id) total_jp,
               scores.final_score,scores.passing_score,
               CASE WHEN ${documentEligibilitySql} THEN 1 ELSE 0 END document_eligible,
+              COALESCE(scores.required_count,0) AS required_count,
               settings.signer_name,settings.signer_title,settings.signer_nip,settings.issue_place,settings.signature_key
        FROM participant_profiles p
        JOIN trainings t ON t.id=p.training_id
        JOIN training_cohorts c ON c.id=p.cohort_id
        LEFT JOIN scores ON scores.profile_id=p.id
-       LEFT JOIN active_material_counts ON active_material_counts.training_id=p.training_id
-       LEFT JOIN completed_active_material_counts ON completed_active_material_counts.profile_id=p.id
        LEFT JOIN global_certificate_settings settings ON settings.id=1
        WHERE p.id=?`
     )
@@ -2233,23 +2118,6 @@ function wrappedLines(font: any, text: string, width: number, size: number, maxL
     }
   }
   return lines;
-}
-function drawWrappedTableCell(
-  page: any,
-  font: any,
-  text: string,
-  x: number,
-  rowTop: number,
-  width: number,
-  rowHeight: number,
-  size: number,
-  d: Record<string, unknown>
-) {
-  const lineHeight = 3.2;
-  const lines = wrappedLines(font, text, width, size, 2);
-  const contentHeight = Math.max(1, lines.length) * lineHeight;
-  const firstY = rowTop + (rowHeight - contentHeight) / 2 + 2.25;
-  lines.forEach((line, index) => drawTextAt(page, font, line, x, firstY + index * lineHeight, size, d));
 }
 function drawJustified(
   page: any,
@@ -2403,28 +2271,29 @@ async function renderCertificate(
   c: Context<AppEnvironment>,
   profileId: string,
   side: CertificateSide,
-  preview = false
+  preview = false,
 ) {
-  const d = await certificateData(c.env.DB, profileId);
-  if (d?.funding_source !== activeFundingSource(c)) {
-    const actual = d?.funding_source === "PNBP" ? "PNBP" : "RUPIAH_MURNI";
-    throw new HttpError(409, `FUNDING_SOURCE_CONTEXT_${actual}`, `Dokumen ini berada pada sumber pembiayaan ${actual === "PNBP" ? "PNBP" : "Rupiah Murni"}.`);
-  }
-  if (!d)
+  await requireParticipantReferenceInFundingSource(
+    c.env.DB,
+    profileId,
+    activeFundingSource(c),
+  );
+  const data = await certificateData(c.env.DB, profileId);
+  if (!data)
     throw new HttpError(
       404,
       "PARTICIPANT_NOT_FOUND",
-      "Peserta tidak ditemukan."
+      "Peserta tidak ditemukan.",
     );
-  if (Number(d.document_eligible) !== 1)
+  if (!Number(data.required_count)) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur untuk angkatan ini.");
+  if (Number(data.document_eligible) !== 1)
     throw new HttpError(
       409,
       "NOT_ELIGIBLE",
-      "Sertifikat hanya dapat dibuat untuk peserta yang lulus."
+      "Sertifikat hanya dapat dibuat untuk peserta yang lulus.",
     );
-  assertDocumentConfiguration(d);
   const cert = await c.env.DB.prepare(
-    `SELECT * FROM certificates WHERE participant_profile_id=?`
+    "SELECT * FROM certificates WHERE participant_profile_id=?",
   )
     .bind(profileId)
     .first<Record<string, unknown>>();
@@ -2432,277 +2301,87 @@ async function renderCertificate(
     throw new HttpError(
       409,
       "CERTIFICATE_NUMBER_REQUIRED",
-      "Simpan nomor sertifikat resmi terlebih dahulu."
+      "Simpan nomor sertifikat resmi terlebih dahulu.",
     );
-  const pdf = await PDFDocument.create();
-  pdf.registerFontkit(fontkit);
-  const regular = await pdf.embedFont(fontBytes(bookmanRegularDataUri));
-  const bold = await pdf.embedFont(fontBytes(bookmanBoldDataUri));
-  const page = pdf.addPage([mm(A4_LANDSCAPE.width), mm(A4_LANDSCAPE.height)]);
-  if (preview) {
-    const template = await embedImage(
-      c,
-      pdf,
-      side === "FRONT" ? d.front_template_key : d.back_template_key
-    );
-    if (template)
-      page.drawImage(template, {
-        x: 0,
-        y: 0,
-        width: page.getWidth(),
-        height: page.getHeight(),
-      });
-  }
-  if (side === "FRONT") {
-    const l = certificateLayout.front;
-    const number = String(
-      cert?.certificate_number ?? "Nomor sertifikat belum diisi"
-    );
-    drawCentered(
-      page,
-      bold,
-      `NOMOR : ${number}`,
-      l.number.x,
-      l.number.y,
-      12,
-      d
-    );
-    drawTextAt(
-      page,
-      regular,
-      "Dengan ini menyatakan bahwa:",
-      l.declaration.x,
-      l.declaration.y,
-      12,
-      d
-    );
-    const rows = [
-      ["Nama", upperName(d.name)],
-      ["NIK", String(d.nik)],
-      [
-        "Tempat, tanggal lahir",
-        `${titleCase(d.birth_place)}, ${formatLongDate(String(d.birth_date))}`,
-      ],
-    ];
-    rows.forEach(([label, value], index) => {
-      const y = l.label.y + index * l.label.lineHeight;
-      drawTextAt(page, regular, label, l.label.x, y, 12, d);
-      drawTextAt(page, regular, `:  ${value}`, l.value.x, y, 12, d);
-    });
-    const narrative = `telah menyelesaikan ${certificateTrainingTitle(
-      d.training_name,
-      d.cohort_name
-    )} yang dilaksanakan pada tanggal ${formatLongDate(
-      String(d.start_date)
-    )} s.d. ${formatLongDate(String(d.issue_date))} selama ${
-      d.total_jp
-    } jam pelatihan dan dinyatakan LULUS.`;
-    drawJustified(
-      page,
-      regular,
-      narrative,
-      l.narrative.x,
-      l.narrative.y,
-      l.narrative.width,
-      l.narrative.lineHeight,
-      12,
-      d
-    );
-    const photo = await embedImage(c, pdf, d.photo_key);
-    if (photo) drawImageCover(page, photo, l.photo, d);
-    drawCentered(
-      page,
-      regular,
-      `${String(d.issue_place)}, ${formatLongDate(String(d.issue_date))}`,
-      l.issue.x,
-      l.issue.y,
-      12,
-      d
-    );
-    drawCentered(
-      page,
-      regular,
-      String(d.signer_title || ""),
-      l.signerTitle.x,
-      l.signerTitle.y,
-      12,
-      d
-    );
-    const signature = await embedImage(c, pdf, d.signature_key, "Tanda tangan");
-    if (signature) drawImageContained(page, signature, l.signature, d);
-    drawCentered(
-      page,
-      bold,
-      upperName(d.signer_name),
-      l.signerName.x,
-      l.signerName.y,
-      12,
-      d
-    );
-    drawCentered(
-      page,
-      bold,
-      d.signer_nip ? `NIP. ${d.signer_nip}` : "",
-      l.signerNip.x,
-      l.signerNip.y,
-      12,
-      d
-    );
-  } else {
-    const l = certificateLayout.back;
-    drawCentered(
-      page,
-      bold,
-      "DAFTAR UNIT KOMPETENSI",
-      l.heading.x,
-      l.heading.y,
-      15,
-      d
-    );
-    const materials = await c.env.DB.prepare(
-      `SELECT unit_code,name FROM training_materials WHERE training_id=? ORDER BY sort_order`
-    )
-      .bind(d.training_id)
-      .all<{ name: string; unit_code: string | null }>();
-    const rowHeight = 8;
-    const rows = Math.max(materials.results.length, 1);
-    const headerBottom = l.table.top + l.table.headerHeight;
-    const tableBottom = headerBottom + rows * rowHeight;
-    const tableRight = l.table.x + l.table.width;
-    const resultWidth = Math.max(
-      20,
-      regular.widthOfTextAtSize("LULUS", 9.5) / mm(1) + 10
-    );
-    const longestUnitCodeWidth = Math.max(
-      0,
-      ...materials.results.map((material) =>
-        regular.widthOfTextAtSize(
-          String(material.unit_code ?? "").trim().toLocaleUpperCase("id-ID"),
-          8.5
-        ) / mm(1)
+  const stored = cert
+    ? await c.env.DB.prepare(
+        "SELECT payload FROM certificate_issue_snapshots WHERE certificate_id=?",
       )
+        .bind(cert.id)
+        .first<{ payload: string }>()
+    : null;
+  let snapshot: CertificateSnapshot = stored
+    ? JSON.parse(stored.payload)
+    : {
+        data: { ...data, certificate_number: cert?.certificate_number },
+        settings: await loadWorkspace(
+          c.env.DB,
+          String(data.training_id),
+          String(data.cohort_id),
+        ),
+      };
+  const digital = c.req.query("format") === "digital";
+  const fetchImage = async (key: string) => {
+    const object = await c.env.QUESTION_IMAGES.get(key);
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  };
+  let bytes = await renderWorkspaceCertificate(
+    snapshot,
+    side,
+    digital,
+    fetchImage,
+    preview,
+  );
+  if (!preview && !stored) {
+    await renderWorkspaceCertificate(
+      snapshot,
+      side === "FRONT" ? "BACK" : "FRONT",
+      digital,
+      fetchImage,
+      false,
     );
-    const unitCodeWidth = Math.min(42, Math.max(26, longestUnitCodeWidth + 10));
-    const columns = {
-      number: l.table.number,
-      material: {
-        left: l.table.number.right,
-        right: tableRight - resultWidth - unitCodeWidth,
-      },
-      unitCode: {
-        left: tableRight - resultWidth - unitCodeWidth,
-        right: tableRight - resultWidth,
-      },
-      result: { left: tableRight - resultWidth, right: tableRight },
+    const freezeImage = async (key: string | null) => {
+      if (!key) return null;
+      const object = await c.env.QUESTION_IMAGES.get(key);
+      if (!object) return null;
+      const immutableKey = `certificates/issued/${cert!.id}/assets/${crypto.randomUUID()}`;
+      await c.env.QUESTION_IMAGES.put(immutableKey, object.body, {
+        httpMetadata: object.httpMetadata,
+      });
+      return immutableKey;
     };
-    const verticals = [
-      columns.number.left,
-      columns.number.right,
-      columns.material.right,
-      columns.unitCode.right,
-      columns.result.right,
-    ];
-    drawRule(
-      page,
-      l.table.x,
-      l.table.top,
-      l.table.x + l.table.width,
-      l.table.top,
-      d
+    snapshot.data.photo_key = await freezeImage(
+      data.photo_key ? String(data.photo_key) : null,
     );
-    drawRule(
-      page,
-      l.table.x,
-      tableBottom,
-      l.table.x + l.table.width,
-      tableBottom,
-      d
+    for (const official of [
+      snapshot.settings.officials.bdi,
+      snapshot.settings.officials.pusdiklat,
+    ])
+      official.signature = await freezeImage(official.signature);
+    await c.env.DB.prepare(
+      "INSERT OR IGNORE INTO certificate_issue_snapshots(certificate_id,payload) SELECT ?,? WHERE EXISTS (SELECT 1 FROM certificates WHERE id=? AND content_revision=? AND certificate_number=?)",
+    )
+      .bind(cert!.id, JSON.stringify(snapshot),cert!.id,cert!.content_revision ?? "",cert!.certificate_number)
+      .run();
+    const frozen = await c.env.DB.prepare(
+      "SELECT payload FROM certificate_issue_snapshots WHERE certificate_id=?",
+    )
+      .bind(cert!.id)
+      .first<{ payload: string }>();
+    if(!frozen)throw new HttpError(409,"DOCUMENT_UPDATED","Dokumen baru saja diperbarui. Buka kembali preview untuk mengambil versi terbaru.");
+    snapshot = JSON.parse(frozen.payload);
+    bytes = await renderWorkspaceCertificate(
+      snapshot,
+      side,
+      digital,
+      fetchImage,
+      false,
     );
-    drawRule(
-      page,
-      l.table.x,
-      headerBottom,
-      l.table.x + l.table.width,
-      headerBottom,
-      d
-    );
-    for (const x of verticals)
-      drawRule(page, x, l.table.top, x, tableBottom, d);
-    for (let index = 1; index < rows; index++)
-      drawRule(
-        page,
-        l.table.x,
-        headerBottom + index * rowHeight,
-        l.table.x + l.table.width,
-        headerBottom + index * rowHeight,
-        d
-      );
-    const headerY = l.table.top + 8;
-    for (const [text, left, right] of [
-      ["No", columns.number.left, columns.number.right],
-      ["Unit Kompetensi", columns.material.left, columns.material.right],
-      ["Kode Unit", columns.unitCode.left, columns.unitCode.right],
-      ["Hasil", columns.result.left, columns.result.right],
-    ] as const) {
-      const lines = text.split("\n");
-      lines.forEach((line, index) =>
-        drawCentered(
-          page,
-          bold,
-          line,
-          (left + right) / 2,
-          headerY + index * 4.2,
-          10,
-          d
-        )
-      );
-    }
-    materials.results.forEach((material, index) => {
-      const y = headerBottom + (index + 0.67) * rowHeight;
-      const rowTop = headerBottom + index * rowHeight;
-      drawCentered(
-        page,
-        regular,
-        String(index + 1),
-        (columns.number.left + columns.number.right) / 2,
-        y,
-        9.5,
-        d
-      );
-      drawWrappedTableCell(
-        page,
-        regular,
-        upperName(material.name),
-        columns.material.left + 1.5,
-        rowTop,
-        columns.material.right - columns.material.left - 3,
-        rowHeight,
-        9.5,
-        d
-      );
-      drawCentered(
-        page,
-        regular,
-        material.unit_code ? String(material.unit_code).trim().toLocaleUpperCase("id-ID") : "",
-        (columns.unitCode.left + columns.unitCode.right) / 2,
-        y,
-        8.5,
-        d
-      );
-      drawCentered(
-        page,
-        regular,
-        "LULUS",
-        (columns.result.left + columns.result.right) / 2,
-        y,
-        9.5,
-        d
-      );
-    });
   }
   return {
-    bytes: await pdf.save(),
+    bytes,
     certificateId: String(cert?.id ?? ""),
+    revision: String(cert?.content_revision ?? ""),
     number: String(cert?.certificate_number ?? ""),
   };
 }
@@ -2719,15 +2398,21 @@ async function renderCompletionLetter(
   }
   if (!d)
     throw new HttpError(404, "PARTICIPANT_NOT_FOUND", "Peserta tidak ditemukan.");
+  if (!Number(d.required_count)) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur untuk angkatan ini.");
   if (Number(d.document_eligible) !== 1)
     throw new HttpError(409, "NOT_ELIGIBLE", "Surat keterangan hanya dapat dibuat untuk peserta yang lulus.");
-  assertDocumentConfiguration(d);
+
   const letter = await c.env.DB.prepare(
     `SELECT * FROM completion_letters WHERE participant_profile_id=?`
   ).bind(profileId).first<Record<string, unknown>>();
   if (!preview && !letter?.completion_letter_number)
     throw new HttpError(409, "COMPLETION_LETTER_NUMBER_REQUIRED", "Simpan nomor surat resmi terlebih dahulu.");
 
+  if(letter?.pdf_key){
+    const stored=await c.env.QUESTION_IMAGES.get(String(letter.pdf_key));
+    if(stored)return {bytes:new Uint8Array(await stored.arrayBuffer()),letterId:String(letter.id),number:String(letter.completion_letter_number)};
+  }
+  assertDocumentConfiguration(d);
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
   const regular = await pdf.embedFont(fontBytes(bookmanRegularDataUri));
@@ -2837,8 +2522,14 @@ async function renderCompletionLetter(
   if (signerName) drawRule(page, 145 - signerNameWidth / 2, signerNameY + 1.2, 145 + signerNameWidth / 2, signerNameY + 1.2, d);
   drawCentered(page, bold, d.signer_nip ? `NIP. ${d.signer_nip}` : "", 145, signerNameY + 7, bodySize, d);
 
+  const bytes=await pdf.save();
+  if(!preview && letter?.id){
+    const key=`completion-letters/issued/${letter.id}/${crypto.randomUUID()}.pdf`;
+    await c.env.QUESTION_IMAGES.put(key,bytes,{httpMetadata:{contentType:"application/pdf"}});
+    await c.env.DB.prepare("UPDATE completion_letters SET pdf_key=? WHERE id=? AND pdf_key IS NULL AND content_revision=?").bind(key,letter.id,letter.content_revision ?? "").run();
+  }
   return {
-    bytes: await pdf.save(),
+    bytes,
     letterId: String(letter?.id ?? ""),
     number: String(letter?.completion_letter_number ?? ""),
   };
@@ -2861,6 +2552,7 @@ participantAdminRoutes.put(
       const actual = d?.funding_source === "PNBP" ? "PNBP" : "RUPIAH_MURNI";
       throw new HttpError(409, `FUNDING_SOURCE_CONTEXT_${actual}`, "Peserta berada pada sumber pembiayaan lain.");
     }
+    if (d && !Number(d.required_count)) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur untuk angkatan ini.");
     if (!d || Number(d.document_eligible) !== 1)
       throw new HttpError(
         409,
@@ -2873,6 +2565,10 @@ participantAdminRoutes.put(
     )
       .bind(c.req.param("participantId"))
       .first<{ id: string }>();
+    if (existing) {
+      const issued=await c.env.DB.prepare("SELECT certificate_id FROM certificate_issue_snapshots WHERE certificate_id=?").bind(existing.id).first();
+      if(issued) throw new HttpError(409,"DOCUMENT_ALREADY_ISSUED","Sertifikat sudah diterbitkan dan nomornya tersimpan.");
+    }
     if (existing)
       await c.env.DB.prepare(
         `UPDATE certificates SET certificate_number=?,issued_at=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`
@@ -2908,6 +2604,7 @@ participantAdminRoutes.put(
       const actual = d?.funding_source === "PNBP" ? "PNBP" : "RUPIAH_MURNI";
       throw new HttpError(409, `FUNDING_SOURCE_CONTEXT_${actual}`, "Peserta berada pada sumber pembiayaan lain.");
     }
+    if (d && !Number(d.required_count)) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur untuk angkatan ini.");
     if (!d || Number(d.document_eligible) !== 1)
       throw new HttpError(409, "NOT_ELIGIBLE", "Nomor surat hanya dapat disimpan untuk peserta yang lulus.");
     assertDocumentConfiguration(d);
@@ -2949,6 +2646,11 @@ participantAdminRoutes.put(
       )).min(1).max(1000),
     }).safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw validationError(parsed);
+    for (const entry of parsed.data.entries) {
+      const existing = await c.env.DB.prepare("SELECT certificate_number FROM certificates WHERE participant_profile_id=?").bind(entry.participantId).first<{certificate_number:string}>();
+      const letter = await c.env.DB.prepare("SELECT completion_letter_number FROM completion_letters WHERE participant_profile_id=?").bind(entry.participantId).first<{completion_letter_number:string}>();
+      if ((entry.certificateNumber && existing?.certificate_number) || (entry.completionLetterNumber && letter?.completion_letter_number)) throw new HttpError(409,"DOCUMENT_ALREADY_NUMBERED","Sebagian peserta sudah memiliki nomor. Muat ulang lalu isi peserta yang belum bernomor.");
+    }
     const participantIds = parsed.data.entries.map((entry) => entry.participantId);
     if (new Set(participantIds).size !== participantIds.length)
       throw new HttpError(422, "DATA_INVALID", "Peserta tidak boleh muncul lebih dari sekali.");
@@ -2957,12 +2659,10 @@ participantAdminRoutes.put(
       `${documentEligibilityCte}
       SELECT profiles.id,profiles.training_id,profiles.cohort_id,cohorts.end_date AS issue_date,
              scores.final_score,scores.passing_score,
-             CASE WHEN ${documentEligibilitySql} THEN 1 ELSE 0 END document_eligible
+             CASE WHEN ${documentEligibilitySql} THEN 1 ELSE 0 END document_eligible, COALESCE(scores.required_count,0) required_count
       FROM participant_profiles profiles
       JOIN training_cohorts cohorts ON cohorts.id=profiles.cohort_id
       LEFT JOIN scores ON scores.profile_id=profiles.id
-      LEFT JOIN active_material_counts ON active_material_counts.training_id=profiles.training_id
-      LEFT JOIN completed_active_material_counts ON completed_active_material_counts.profile_id=profiles.id
       WHERE profiles.id IN (SELECT value FROM json_each(?)) AND cohorts.funding_source=?`
     ).bind(JSON.stringify(participantIds), activeFundingSource(c)).all<{
       id: string;
@@ -2971,8 +2671,10 @@ participantAdminRoutes.put(
       final_score: number | null;
       passing_score: number | null;
       document_eligible: number;
+      required_count: number;
       issue_date: string;
     }>();
+    if (profiles.results.some(profile=>!profile.required_count)) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur untuk angkatan ini.");
     if (
       profiles.results.length !== participantIds.length ||
       profiles.results.some((profile) => Number(profile.document_eligible) !== 1)
@@ -2980,11 +2682,6 @@ participantAdminRoutes.put(
       throw new HttpError(409, "NOT_ELIGIBLE", "Nomor hanya dapat diterapkan kepada peserta yang lulus.");
     if (profiles.results.some((profile) => !profile.issue_date))
       throw new HttpError(409, "COHORT_END_DATE_REQUIRED", "Tanggal selesai angkatan belum tersedia.");
-    const settings = await c.env.DB.prepare(
-      "SELECT signer_name,signer_title,signer_nip,issue_place,signature_key FROM global_certificate_settings WHERE id=1",
-    ).first<Record<string, unknown>>();
-    assertDocumentConfiguration({ ...settings, issue_date: profiles.results[0]?.issue_date });
-
     const ensureUniqueNumbers = async (
       table: "certificates" | "completion_letters",
       column: "certificate_number" | "completion_letter_number",
@@ -3027,16 +2724,6 @@ participantAdminRoutes.put(
     const statements: D1PreparedStatement[] = [];
     const certificateTargets = parsed.data.entries.filter((entry) => entry.certificateNumber);
     const letterTargets = parsed.data.entries.filter((entry) => entry.completionLetterNumber);
-    for (const entry of certificateTargets) {
-      statements.push(c.env.DB.prepare(
-        `UPDATE certificates SET certificate_number=? WHERE participant_profile_id=?`
-      ).bind(`__bulk_certificate_${crypto.randomUUID()}`, entry.participantId));
-    }
-    for (const entry of letterTargets) {
-      statements.push(c.env.DB.prepare(
-        `UPDATE completion_letters SET completion_letter_number=? WHERE participant_profile_id=?`
-      ).bind(`__bulk_letter_${crypto.randomUUID()}`, entry.participantId));
-    }
     for (const entry of parsed.data.entries) {
       const profile = profileById.get(entry.participantId)!;
       if (entry.certificateNumber) {
@@ -3046,7 +2733,8 @@ participantAdminRoutes.put(
            ON CONFLICT(participant_profile_id,training_id,cohort_id) DO UPDATE SET
              certificate_number=excluded.certificate_number,
              issued_at=excluded.issued_at,
-             updated_at=CURRENT_TIMESTAMP`
+             updated_at=CURRENT_TIMESTAMP
+           WHERE certificates.certificate_number IS NULL OR TRIM(certificates.certificate_number)=''`
         ).bind(
           crypto.randomUUID(),
           profile.id,
@@ -3063,7 +2751,8 @@ participantAdminRoutes.put(
            ON CONFLICT(participant_profile_id) DO UPDATE SET
              completion_letter_number=excluded.completion_letter_number,
              issued_at=excluded.issued_at,
-             updated_at=CURRENT_TIMESTAMP`
+             updated_at=CURRENT_TIMESTAMP
+           WHERE completion_letters.completion_letter_number IS NULL OR TRIM(completion_letters.completion_letter_number)=''`
         ).bind(
           crypto.randomUUID(),
           profile.id,
@@ -3101,16 +2790,16 @@ participantAdminRoutes.post(
       );
       const key = `certificates/${c.req.param(
         "participantId"
-      )}/${side.toLowerCase()}.pdf`;
+      )}/${side.toLowerCase()}-${crypto.randomUUID()}.pdf`;
       await c.env.QUESTION_IMAGES.put(key, result.bytes, {
         httpMetadata: { contentType: "application/pdf" },
       });
       await c.env.DB.prepare(
         `UPDATE certificates SET ${
           side === "FRONT" ? "pdf_key" : "back_pdf_key"
-        }=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`
+        }=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND content_revision=?`
       )
-        .bind(key, result.certificateId)
+        .bind(key, result.certificateId, result.revision)
         .run();
       last = result;
     }
@@ -3143,16 +2832,16 @@ participantAdminRoutes.post(
           parsed.data.side === "BOTH" ? ["FRONT", "BACK"] : [parsed.data.side];
         for (const side of sides) {
           const result = await renderCertificate(c, row.id, side);
-          const key = `certificates/${row.id}/${side.toLowerCase()}.pdf`;
+          const key = `certificates/${row.id}/${side.toLowerCase()}-${crypto.randomUUID()}.pdf`;
           await c.env.QUESTION_IMAGES.put(key, result.bytes, {
             httpMetadata: { contentType: "application/pdf" },
           });
           await c.env.DB.prepare(
             `UPDATE certificates SET ${
               side === "FRONT" ? "pdf_key" : "back_pdf_key"
-            }=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`
+            }=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND content_revision=?`
           )
-            .bind(key, result.certificateId)
+            .bind(key, result.certificateId, result.revision)
             .run();
         }
         generated++;
@@ -3182,11 +2871,9 @@ participantAdminRoutes.post(
     await requireCohortInFundingSource(c.env.DB, parsed.data.cohortId, activeFundingSource(c));
     const rows = await c.env.DB.prepare(
       `${documentEligibilityCte}
-       SELECT profiles.id
+       SELECT profiles.id,profiles.name,certificates.id AS certificate_id
        FROM participant_profiles profiles
        JOIN scores ON scores.profile_id=profiles.id
-       LEFT JOIN active_material_counts ON active_material_counts.training_id=profiles.training_id
-       LEFT JOIN completed_active_material_counts ON completed_active_material_counts.profile_id=profiles.id
        JOIN certificates ON certificates.participant_profile_id=profiles.id
          AND TRIM(COALESCE(certificates.certificate_number,'')) <> ''
        WHERE profiles.training_id=? AND profiles.cohort_id=? AND profiles.is_active=1
@@ -3194,14 +2881,19 @@ participantAdminRoutes.post(
        ORDER BY profiles.name COLLATE NOCASE ASC, profiles.created_at DESC, profiles.rowid DESC`
     )
       .bind(parsed.data.trainingId, parsed.data.cohortId)
-      .all<{ id: string }>();
+      .all<{ id: string; name: string; certificate_id: string }>();
     if (!rows.results.length)
       throw new HttpError(
         409,
         "CERTIFICATE_NUMBER_REQUIRED",
         "Belum ada peserta lulus dengan nomor sertifikat resmi pada angkatan ini."
       );
-    return c.json({ participantIds: rows.results.map((row) => row.id) });
+    return c.json({
+      participantIds: rows.results.map((row) => row.id),
+      participants: rows.results.map((row) => ({
+        id: row.id, name: cleanParticipantName(row.name), certificateId: row.certificate_id,
+      })),
+    });
   }
 );
 
@@ -3367,7 +3059,7 @@ participantAdminRoutes.get(
     if (!cert)
       throw new HttpError(404, "PDF_NOT_FOUND", "Sertifikat tidak ditemukan.");
     await requireParticipantReferenceInFundingSource(c.env.DB, cert.participant_profile_id, activeFundingSource(c));
-    const stored = cert.pdf_key && cert.back_pdf_key
+    const stored = !c.req.query("format") && cert.pdf_key && cert.back_pdf_key
       ? await Promise.all([c.env.QUESTION_IMAGES.get(cert.pdf_key), c.env.QUESTION_IMAGES.get(cert.back_pdf_key)])
       : [null, null];
     const [frontBytes, backBytes] = stored[0]?.body && stored[1]?.body

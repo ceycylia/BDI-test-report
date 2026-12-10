@@ -84,10 +84,12 @@ export function AdminLayout() {
         <nav aria-label="Navigasi admin" className="admin-sidebar__nav">
           {navItems.map((item) => {
             const Icon = item.icon;
+            const isResultsPage = item.to === "/admin/pelatihan" &&
+              (location.pathname === "/admin/hasil" || location.pathname.startsWith("/admin/hasil/"));
             return (
               <NavLink
                 className={({ isActive }) =>
-                  isActive ? "admin-nav-link is-active" : "admin-nav-link"
+                  isActive || isResultsPage ? "admin-nav-link is-active" : "admin-nav-link"
                 }
                 end={item.end}
                 key={item.to}

@@ -55,16 +55,16 @@ export function ParticipantRegistrationPage() {
     <Link className="participant-home-back" to="/">← Halaman utama</Link>
     <p className="entry-card__eyebrow">Pendaftaran peserta</p>
     <h1 id="registration-title">{registration?.training_name ?? "Pendaftaran Peserta"}</h1>
-    {registration && <p className="entry-card__lead participant-registration-cohort"><strong>{registration.cohort_name}</strong></p>}
+    {registration && <><p className="entry-card__lead participant-registration-cohort"><strong>{registration.cohort_name}</strong></p><p className="participant-registration-identity-note">Pengisian data harus sesuai KTP.</p></>}
     {loading && <p>Memuat pendaftaran…</p>}
     {error && <p className="form-message is-error" role="alert">{error}</p>}
     {registration && <form className="participant-entry-form participant-registration-form" onSubmit={(event) => void submit(event)}>
-      <label>Nama Lengkap<input name="name" required minLength={2} maxLength={150} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></label>
+      <label>Nama Lengkap<input className="participant-name-input" name="name" required minLength={2} maxLength={150} autoCapitalize="characters" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} /></label>
       <label>NIK<input name="nik" required minLength={3} maxLength={40} inputMode="numeric" pattern="[0-9]+" value={nik} onChange={(event) => setNik(event.target.value.replace(/\D/gu, "").slice(0, 40))} /></label>
       <label>Tempat Lahir<input name="birthPlace" maxLength={120} /></label>
       <label>Tanggal Lahir<input name="birthDate" type="date" /></label>
       <label>Alamat KTP<textarea name="address" maxLength={500} rows={3} /></label>
-      <label>Pas Foto<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+      <label><span>Pas Foto <span className="participant-registration-photo-background">(latar belakang merah)</span></span><input name="photo" type="file" accept="image/jpeg,image/png,image/webp" /><small className="participant-registration-photo-note">JPG, PNG, atau WebP · maksimal 5 MB.</small></label>
       <button className="button participant-primary-button" disabled={busy}>{busy ? "Menyimpan…" : "Daftar & Lanjutkan"}</button>
     </form>}
   </section></PublicLayout>;

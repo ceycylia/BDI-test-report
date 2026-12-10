@@ -5,7 +5,8 @@ import { isTestOpen } from "../worker/domain/scheduling/test-availability";
 describe("identitas peserta", () => {
   it("mencocokkan nama tanpa membedakan kapital dan spasi berulang", () => {
     expect(normalizeParticipantName(" Siti   Aminah ")).toBe(normalizeParticipantName("siti aminah"));
-    expect(cleanParticipantName(" Siti   Aminah ")).toBe("Siti Aminah");
+    expect(cleanParticipantName(" Siti   Aminah ")).toBe("SITI AMINAH");
+    expect(normalizeParticipantName(cleanParticipantName("siti aminah"))).toBe(normalizeParticipantName("siti aminah"));
   });
 });
 

@@ -1,3 +1,4 @@
+import { documentEligibilityCte } from "../domain/participants/cohort-requirements";
 export type SurveyCampaignRecord = {
   id: string;
   survey_template_id: string;
@@ -190,23 +191,12 @@ export async function listCampaignParticipantCandidates(
 
 export async function participantCompletedAllPostTests(database: D1Database, participant: CampaignParticipantRecord) {
   const row = await database.prepare(
-    `SELECT
-       (SELECT COUNT(*) FROM training_materials WHERE training_id = ? AND is_active = 1) AS material_count,
-       COUNT(DISTINCT sessions.material_id) AS completed_material_count
-     FROM training_sessions sessions
-     JOIN training_materials materials ON materials.id = sessions.material_id AND materials.is_active = 1
-     JOIN batches ON batches.training_session_id = sessions.id AND batches.cohort_id = ?
-     JOIN participants exam_participants ON exam_participants.batch_id = batches.id AND exam_participants.profile_id = ?
-     JOIN attempts ON attempts.participant_id = exam_participants.id
-       AND attempts.training_session_id = sessions.id
-       AND attempts.stage = 'POST'
-       AND attempts.status = 'SUBMITTED'
-     WHERE sessions.training_id = ?
-       AND sessions.material_id IS NOT NULL`,
-  ).bind(participant.training_id, participant.cohort_id, participant.id, participant.training_id)
-    .first<{ material_count: number; completed_material_count: number }>();
-  const total = Number(row?.material_count ?? 0);
-  return { eligible: total > 0 && Number(row?.completed_material_count ?? 0) >= total, total, completed: Number(row?.completed_material_count ?? 0) };
+    `${documentEligibilityCte}
+     SELECT required_count AS material_count, completed_count AS completed_material_count
+     FROM scores WHERE profile_id=?`,
+  ).bind(participant.id).first<{material_count:number;completed_material_count:number}>();
+  const total=Number(row?.material_count ?? 0), completed=Number(row?.completed_material_count ?? 0);
+  return {eligible:total>0 && completed>=total,total,completed};
 }
 
 export async function findSurveyResponse(

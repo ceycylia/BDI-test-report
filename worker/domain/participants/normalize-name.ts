@@ -3,5 +3,5 @@ export function normalizeParticipantName(value: string): string {
 }
 
 export function cleanParticipantName(value: string): string {
-  return value.trim().replace(/\s+/gu, " ");
+  return value.trim().replace(/\s+/gu, " ").toLocaleUpperCase("id-ID");
 }

@@ -402,24 +402,22 @@ export function TrainingCatalogPage() {
           className={catalogTab === "trainings" ? "is-active" : ""}
           onClick={() => setCatalogTab("trainings")}
         >
-          <GraduationCap /> Pelatihan <span>{catalog.trainings.length}</span>
+          <GraduationCap /> Pelatihan
         </button>
         <button
           type="button"
           className={catalogTab === "materials" ? "is-active" : ""}
           onClick={() => setCatalogTab("materials")}
         >
-          <BookOpenText /> Kurikulum & Mata Diklat{" "}
-          <span>{catalog.materials.length}</span>
+          <BookOpenText /> Kurikulum & Mata Diklat
         </button>
       </nav>
       <div className="master-catalog-layout">
         {catalogTab === "trainings" && (
           <section className="panel master-training-panel">
             <div className="panel-heading">
-              <GraduationCap />
-              <div>
-                <p className="section-label">Master</p>
+              <div className="panel-title-with-icon">
+                <span className="heading-icon"><GraduationCap /></span>
                 <h2>Pelatihan</h2>
               </div>
               <button
@@ -440,7 +438,7 @@ export function TrainingCatalogPage() {
               </div>
               <div className="training-filter-bar__controls">
                 <label className="training-status-filter">
-                  <span>Nama Pelatihan</span>
+                  <span className="training-filter-label">Nama Pelatihan</span>
                   <SearchableSelect
                     allowCustomValue
                     value={trainingNameQuery}
@@ -453,7 +451,7 @@ export function TrainingCatalogPage() {
                   />
                 </label>
                 <label className="training-status-filter">
-                  <span>Status</span>
+                  <span className="training-filter-label">Status</span>
                   <select
                     value={trainingStatus}
                     onChange={(event) => {
@@ -484,7 +482,7 @@ export function TrainingCatalogPage() {
                   <div className="row-actions">
                     <IconActionButton action="edit" label={`Edit Pelatihan ${training.name}`} onClick={() => setEditingTraining(training)} />
                     <IconActionButton action="delete" label={`Hapus Pelatihan ${training.name}`} onClick={() => setDeleteTarget({ kind: "training", training })} />
-                    <IconActionButton action={training.is_active ? "inactive" : "active"} label={training.is_active ? `Nonaktifkan Pelatihan ${training.name}` : `Aktifkan Pelatihan ${training.name}`} onClick={() => void updateTraining(training, { is_active: training.is_active ? 0 : 1 })} />
+                    <IconActionButton action={training.is_active ? "active" : "inactive"} label={training.is_active ? `Status: Aktif — klik untuk nonaktifkan Pelatihan ${training.name}` : `Status: Nonaktif — klik untuk aktifkan Pelatihan ${training.name}`} onClick={() => void updateTraining(training, { is_active: training.is_active ? 0 : 1 })} />
                   </div>
                 </article>
               ))}
@@ -502,9 +500,8 @@ export function TrainingCatalogPage() {
         {catalogTab === "materials" && (
           <section className="panel master-material-panel">
             <div className="panel-heading">
-              <BookOpenText />
-              <div>
-                <p className="section-label">Kurikulum</p>
+              <div className="panel-title-with-icon">
+                <span className="heading-icon"><BookOpenText /></span>
                 <h2>Mata Diklat</h2>
               </div>
               <div className="page-header-actions">
@@ -534,7 +531,7 @@ export function TrainingCatalogPage() {
               </div>
               <div className="material-filter-bar__controls">
                 <label className="material-filter">
-                  <span>Pelatihan</span>
+                  <span className="material-filter-label">Pelatihan</span>
                   <SearchableSelect
                     allowCustomValue
                     value={materialTrainingQuery}
@@ -605,12 +602,7 @@ export function TrainingCatalogPage() {
             >
               <header className="participant-modal__header">
                 <div>
-                  <p className="section-label">Master</p>
                   <h2 id="add-training-title">Tambah Pelatihan</h2>
-                  <p>
-                    Buat pelatihan terlebih dahulu sebelum menambahkan mata diklat
-                    dan angkatan.
-                  </p>
                 </div>
 
                 <button
@@ -658,9 +650,7 @@ export function TrainingCatalogPage() {
           >
             <header className="participant-modal__header">
               <div>
-                <p className="section-label">Kurikulum</p>
                 <h2 id="add-material-title">Tambah Mata Diklat</h2>
-                <p>Tambahkan mata diklat ke pelatihan yang sudah tersedia.</p>
               </div>
               <button
                 type="button"
@@ -680,7 +670,7 @@ export function TrainingCatalogPage() {
                 <SearchableSelect name="trainingId" required autoFocus placeholder="Ketik atau pilih pelatihan" options={catalog.trainings.filter((item) => item.is_active).map((item) => ({ value: item.id, label: item.name }))} />
               </label>
               <label>
-                Kode Unit <small>(opsional)</small>
+                <span>Kode Unit <small>(opsional)</small></span>
                 <input
                   name="unitCode"
                   maxLength={100}
@@ -884,12 +874,7 @@ export function TrainingCatalogPage() {
           >
             <header className="participant-modal__header">
               <div>
-                <p className="section-label">Kurikulum</p>
                 <h2 id="import-material-title">Import Mata Diklat</h2>
-                <p>
-                  Gunakan template Excel dengan kolom Kode Unit, Nama Mata Diklat,
-                  Jumlah JP, dan Urutan. Kode Unit boleh dikosongkan.
-                </p>
               </div>
               <button
                 type="button"
@@ -1055,8 +1040,8 @@ export function TrainingCatalogPage() {
         title={materialStatusTarget?.is_active ? "Nonaktifkan mata diklat?" : "Aktifkan mata diklat?"}
         itemName={materialStatusTarget?.name}
         description={materialStatusTarget?.is_active
-          ? "Mata diklat ini tidak lagi dihitung sebagai persyaratan penyelesaian. Riwayat tes dan data yang sudah ada tetap tersimpan."
-          : "Mata diklat ini kembali dihitung sebagai persyaratan penyelesaian pelatihan."}
+          ? "Mata diklat ini tidak dipilih sebagai materi wajib untuk angkatan baru. Persyaratan angkatan yang sudah ada tetap tersimpan."
+          : "Mata diklat ini menjadi pilihan awal materi wajib untuk angkatan baru. Persyaratan angkatan yang sudah ada tetap tersimpan."}
         confirmLabel={materialStatusTarget?.is_active ? "Ya" : "Aktifkan"}
         busyLabel="Menyimpan…"
         confirmClassName="confirm-delete-modal__confirm"

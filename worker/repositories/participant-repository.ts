@@ -1,3 +1,5 @@
+import { cleanParticipantName } from "../domain/participants/normalize-name";
+
 export type PublicTrainingRecord = {
   id: string; name: string; slug: string; question_count: number; duration_minutes: number; passing_score: number;
   training_start_date: string; training_end_date: string; status: "DRAFT" | "ACTIVE" | "COMPLETED";
@@ -41,10 +43,11 @@ export async function createParticipant(
   database: D1Database,
   input: { id: string; batchId: string; name: string; normalizedName: string },
 ) {
+  const name = cleanParticipantName(input.name);
   await database.prepare(
     `INSERT INTO participants (id, batch_id, name, normalized_name) VALUES (?, ?, ?, ?)`,
-  ).bind(input.id, input.batchId, input.name, input.normalizedName).run();
-  return { id: input.id, batch_id: input.batchId, name: input.name, normalized_name: input.normalizedName };
+  ).bind(input.id, input.batchId, name, input.normalizedName).run();
+  return { id: input.id, batch_id: input.batchId, name, normalized_name: input.normalizedName };
 }
 
 export async function findRegisteredProfile(database:D1Database,input:{trainingId:string;cohortId:string;nik:string}){
@@ -70,8 +73,9 @@ export async function findOrCreateExamParticipant(database:D1Database,input:{pro
   const found=await database.prepare(`SELECT id,batch_id,name,normalized_name,profile_id FROM participants WHERE profile_id=? AND batch_id=? LIMIT 1`).bind(input.profileId,input.batchId).first<ParticipantRecord & {profile_id:string|null}>();
   if(found)return found;
   const id=crypto.randomUUID();
+  const name=cleanParticipantName(input.name);
   try {
-    await database.prepare(`INSERT INTO participants(id,batch_id,name,normalized_name,profile_id) VALUES(?,?,?,?,?)`).bind(id,input.batchId,input.name,input.normalizedName,input.profileId).run();
+    await database.prepare(`INSERT INTO participants(id,batch_id,name,normalized_name,profile_id) VALUES(?,?,?,?,?)`).bind(id,input.batchId,name,input.normalizedName,input.profileId).run();
   } catch (error) {
     // A second identify request may win the insert race. Return that row rather
     // than exposing a duplicate-constraint error to the participant.
@@ -80,7 +84,7 @@ export async function findOrCreateExamParticipant(database:D1Database,input:{pro
     if (concurrent) return concurrent;
     throw error;
   }
-  return{id,batch_id:input.batchId,name:input.name,normalized_name:input.normalizedName,profile_id:input.profileId};
+  return{id,batch_id:input.batchId,name,normalized_name:input.normalizedName,profile_id:input.profileId};
 }
 
 export async function listParticipantAttempts(database: D1Database, participantId: string) {

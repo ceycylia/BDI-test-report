@@ -53,6 +53,7 @@ export function SurveyTemplateListPage({
   const [error, setError] = useState<string | null>(null);
   useAutoDismiss(error, setError);
   const [notice, setNotice] = useState<string | null>(null);
+  useAutoDismiss(notice, setNotice);
   const [deleteTarget, setDeleteTarget] = useState<SurveyTemplateSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [lifecycleTarget, setLifecycleTarget] = useState<LifecycleTarget | null>(null);
@@ -176,12 +177,9 @@ export function SurveyTemplateListPage({
                     <small>
                       Digunakan pada {template.campaignCount} Pelaksanaan Evaluasi
                     </small>
-                    {!template.canDelete && template.deleteBlockedReason && (
-                      <small className="muted">{template.deleteBlockedReason}</small>
-                    )}
                   </div>
 
-                  <div className="button-row">
+                  <div className="button-row survey-template-actions">
                     <span
                       className={
                         templateStatus === "PUBLISHED"
@@ -195,7 +193,7 @@ export function SurveyTemplateListPage({
                     {templateStatus === "PUBLISHED" && (
                       <button
                         type="button"
-                        className="button button--secondary button--small"
+                        className="button button--secondary button--small survey-template-action-button survey-template-archive-button"
                         onClick={() => setLifecycleTarget({ action: "archive", template })}
                       >
                         <Archive aria-hidden="true" /> Archive
@@ -213,7 +211,7 @@ export function SurveyTemplateListPage({
                     {template.canDelete && (
                       <IconActionButton action="delete" label={`Hapus Template Evaluasi versi ${template.version} ${template.name}`} onClick={() => setDeleteTarget(template)} />
                     )}
-                    <Link className="button button--secondary button--detail" to={`/admin/evaluasi/template/${template.id}`}>Detail</Link>
+                    <Link className="button button--secondary button--small button--detail survey-template-action-button" to={`/admin/evaluasi/template/${template.id}`}>Detail</Link>
                   </div>
                 </article>
               );

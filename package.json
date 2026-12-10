@@ -12,7 +12,7 @@
     "db:migrate": "wrangler d1 migrations apply bdi-test-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply bdi-test-db --remote --env production",
     "admin:create": "node scripts/create-admin.mjs",
-    "deploy": "npm run build && wrangler deploy --env production",
+    "deploy": "node scripts/deploy-production.mjs",
     "check:startup": "wrangler check startup",
     "test:load": "node scripts/load-test.mjs"
   },

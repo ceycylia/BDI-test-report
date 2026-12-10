@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { ClipboardCheck, Eye } from "lucide-react";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { SearchableSelect } from "../../components/ui/SearchableSelect";
 import { useAutoDismiss } from "../../components/ui/useAutoDismiss";
@@ -93,7 +94,7 @@ export function TrainingListPage() {
         <div><p className="section-label">Tes & Hasil</p><h1>Pelaksanaan Tes</h1><ActiveYearIndicator /></div>
         <div className="page-header-actions"><Link className="button" to="/admin/pelatihan/baru">+ Atur Test</Link></div>
       </header>
-      <nav className="catalog-tabs test-result-tabs" aria-label="Bagian tes dan hasil"><Link className="is-active" to="/admin/pelatihan" aria-current="page">Pelaksanaan Tes</Link><Link to="/admin/hasil">Lihat Hasil</Link></nav>
+      <nav className="catalog-tabs test-result-tabs" aria-label="Bagian tes dan hasil"><Link className="is-active" to="/admin/pelatihan" aria-current="page"><ClipboardCheck />Pelaksanaan Tes</Link><Link to="/admin/hasil"><Eye />Lihat Hasil</Link></nav>
       <section className="panel test-execution-filters" aria-label="Filter pelaksanaan tes">
         <label>Cari Test<SearchInput value={search} onValueChange={setSearch} placeholder="Materi, pelatihan, atau angkatan" /></label>
         <label>Pelatihan<SearchableSelect value={trainingId} placeholder="Semua pelatihan" options={trainingOptions} onValueChange={(value) => { setTrainingId(value); setMaterialId(""); setCohortId(""); }} /></label>

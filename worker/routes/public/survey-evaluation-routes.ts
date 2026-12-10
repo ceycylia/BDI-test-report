@@ -79,6 +79,7 @@ surveyEvaluationRoutes.post("/:slug/identify", requireSameOrigin, async (context
   const existing = await findSurveyResponse(context.env.DB, campaign.id, participant.id);
   if (existing?.submitted_at) return context.json({ alreadySubmitted: true, participant: { name: participant.name, cohortName: participant.cohort_name } });
   const completion = await participantCompletedAllPostTests(context.env.DB, participant);
+  if (!completion.total) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur. Hubungi admin pelatihan.");
   if (!completion.eligible) throw new HttpError(409, "SURVEY_POST_TEST_INCOMPLETE", `Selesaikan Post-Test seluruh materi terlebih dahulu (${completion.completed}/${completion.total} selesai).`);
   const response = existing ?? await createSurveyResponse(context.env.DB, campaign.id, participant.id);
   return context.json({ verificationRequired: false, alreadySubmitted: false, responseId: response!.id, participant: { name: participant.name, cohortName: participant.cohort_name } });
@@ -169,7 +170,8 @@ surveyEvaluationRoutes.get("/:slug/responses/:responseId", async (context) => {
   if (!loaded.response.submitted_at) {
     ensureCampaignAvailable(loaded.campaign);
     const completion = await participantCompletedAllPostTests(context.env.DB, loaded.participant);
-    if (!completion.eligible) throw new HttpError(409, "SURVEY_POST_TEST_INCOMPLETE", "Post-Test seluruh materi belum selesai.");
+    if (!completion.total) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur. Hubungi admin pelatihan.");
+  if (!completion.eligible) throw new HttpError(409, "SURVEY_POST_TEST_INCOMPLETE", "Post-Test seluruh materi belum selesai.");
   }
   const answers = await context.env.DB.prepare(
     `SELECT survey_question_id AS questionId, option_id AS optionId, other_text AS otherText,
@@ -191,6 +193,7 @@ surveyEvaluationRoutes.put("/:slug/responses/:responseId/draft", requireSameOrig
   ensureCampaignAvailable(loaded.campaign);
   if (loaded.response.submitted_at) throw new HttpError(409, "SURVEY_ALREADY_SUBMITTED", "Evaluasi sudah pernah Anda isi.");
   const completion = await participantCompletedAllPostTests(context.env.DB, loaded.participant);
+  if (!completion.total) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur. Hubungi admin pelatihan.");
   if (!completion.eligible) throw new HttpError(409, "SURVEY_POST_TEST_INCOMPLETE", "Post-Test seluruh materi belum selesai.");
   const answers = validateAnswers(loaded.template, parsed.data.answers, false);
   await context.env.DB.batch(answerStatements(context.env.DB, loaded.response, answers, false));
@@ -204,6 +207,7 @@ surveyEvaluationRoutes.post("/:slug/responses/:responseId/submit", requireSameOr
   ensureCampaignAvailable(loaded.campaign);
   if (loaded.response.submitted_at) throw new HttpError(409, "SURVEY_ALREADY_SUBMITTED", "Evaluasi sudah pernah Anda isi.");
   const completion = await participantCompletedAllPostTests(context.env.DB, loaded.participant);
+  if (!completion.total) throw new HttpError(409,"REQUIREMENTS_UNCONFIGURED","Persyaratan kelulusan belum diatur. Hubungi admin pelatihan.");
   if (!completion.eligible) throw new HttpError(409, "SURVEY_POST_TEST_INCOMPLETE", "Post-Test seluruh materi belum selesai.");
   const answers = validateAnswers(loaded.template, parsed.data.answers, true);
   await context.env.DB.batch(answerStatements(context.env.DB, loaded.response, answers, true));

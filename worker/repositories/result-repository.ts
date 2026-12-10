@@ -1,3 +1,4 @@
+import { resultStatusSql } from "../domain/results/result-status-sql";
 import { cleanParticipantName, normalizeParticipantName } from "../domain/participants/normalize-name";
 import { resetStagesForAttempt } from "../domain/attempts/admin-attempt-management";
 import type { AttemptStage } from "../domain/attempts/progression";
@@ -62,10 +63,7 @@ export async function listResultSummaries(database: D1Database, filters: ResultF
       WHERE profiles.is_active = 1
       GROUP BY profiles.id, sessions.id
     ), results AS (
-      SELECT *, CASE WHEN active_stage IS NOT NULL THEN 'SEDANG_MENGERJAKAN'
-        WHEN pre_score IS NULL THEN 'BELUM_PRE'
-        WHEN final_post_score IS NULL THEN 'BELUM_POST'
-        WHEN final_post_score >= passing_score THEN 'LULUS' ELSE 'BELUM_LULUS' END AS result_status
+      SELECT *, ${resultStatusSql} AS result_status
         FROM summary
     ) SELECT *, COUNT(*) OVER() AS total_count FROM results ${where} ORDER BY training_name, material_name, cohort_name, name${pagination}`,
   ).bind(...bindings).all<Record<string, string | number | null>>();

@@ -1,5 +1,6 @@
+import { CertificateControls } from "../../components/participants/CertificateControls";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Award, BookOpenText, CalendarDays, Download, Eye, FileSpreadsheet, GraduationCap, Image, Layers3, Plus, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
+import { Award, BookOpenText, Download, Eye, FileSpreadsheet, GraduationCap, Image, Layers3, Link2, Plus, Trash2, Upload, UserPlus, Users, X } from "lucide-react";
 import { adminMutation, adminQuery, adminUpload, AdminApiError } from "../../features/admin-auth/admin-api";
 import { addDays, formatCohortDate, generateCohorts, type GeneratedCohort } from "../../features/cohorts/bulk-cohort";
 import { useAutoDismiss } from "../../components/ui/useAutoDismiss";
@@ -15,14 +16,14 @@ import { ActiveYearIndicator, useActiveYear, withActiveYear } from "../../featur
 import { FundingSourceIndicator, fundingSourceLabel, useActiveFundingSource, withActiveFundingSource } from "../../features/funding-source/ActiveFundingSourceProvider";
 import { optimizeImage } from "../../features/media/optimize-image";
 import { useDownloadManager } from "../../features/downloads/DownloadManager";
-import { prepareCertificatePrintArchive } from "../../features/downloads/certificate-bulk-download";
+import { prepareCertificateArchive } from "../../features/downloads/certificate-bulk-download";
 import { ParticipantLinksModal } from "../../components/participants/ParticipantLinksModal";
 
 type Training = { id: string; name: string; is_active: number; material_count: number; total_jp: number };
 type Material = { id: string; training_id: string; training_name: string; name: string; jp: number; sort_order: number; bank_id: string | null; bank_name: string | null };
 type Cohort = { id: string; training_id: string; training_name: string; name: string; start_date: string; end_date: string; status: string; participant_count: number; funding_source: "RUPIAH_MURNI" | "PNBP" };
 type Participant = { id: string; training_id: string; cohort_id: string; name: string; nik_masked: string; birth_place: string; birth_date: string; address: string | null; photo_key: string | null; is_active: number; training_name: string; cohort_name: string };
-type Certificate = { participant_id: string; name: string; nik_masked: string; training_id: string; training_name: string; cohort_id: string; cohort_name: string; graduation_status: string; certificate_id: string | null; certificate_number: string | null; certificate_status: string | null; completion_letter_id: string | null; completion_letter_number: string | null };
+type Certificate = { participant_id: string; name: string; nik_masked: string; training_id: string; training_name: string; cohort_id: string; cohort_name: string; graduation_status: string; certificate_id: string | null; certificate_number: string | null; certificate_status: string | null; has_legacy_pdf?: number; completion_letter_id: string | null; completion_letter_number: string | null };
 type Catalog = { trainings: Training[]; materials: Material[]; cohorts: Cohort[] };
 const cohortDisplayName = (cohort: Cohort) => `${cohort.name} · ${fundingSourceLabel(cohort.funding_source)}`;
 type ImportRow = { row: number; name: string; nik: string; birthPlace: string; birthDate: string; address: string; action: "CREATE" | "UPDATE"; errors: string[] };
@@ -37,9 +38,6 @@ type PhotoImportRow = {
 };
 type CertificateSettings = { certificate_prefix: string; signer_name: string; signer_title: string; signer_nip: string; issue_place: string; issue_date: string; signature_key?: string | null };
 const emptyCertificateSettings: CertificateSettings = { certificate_prefix: "", signer_name: "", signer_title: "", signer_nip: "", issue_place: "", issue_date: "", signature_key: null };
-type BulkDocumentNumberEntry = { participantId: string; certificateNumber?: string; completionLetterNumber?: string };
-type BulkNumberMode = "overwrite" | "empty";
-type DocumentNumberKind = "certificate" | "letter";
 const romanMonths = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
 
 function documentNumberPeriod(issueDate: string) {
@@ -49,18 +47,11 @@ function documentNumberPeriod(issueDate: string) {
   return `${romanMonths[now.getMonth()]}/${now.getFullYear()}`;
 }
 
-function sequenceNumber(start: string, index: number) {
-  return (BigInt(start) + BigInt(index)).toString().padStart(start.length, "0");
-}
-
 function fullDocumentNumber(kind: "certificate" | "letter", number: string, issueDate: string) {
   const institution = kind === "certificate" ? "BPSDMI/BDI-Medan" : "BDI-Medan";
   return `B/${number}/${institution}/DL/${documentNumberPeriod(issueDate)}`;
 }
 
-function applyDocumentNumberFormat(format: string, number: string) {
-  return format.replaceAll("[isi nomor]", number).trim();
-}
 type DeleteTarget =
   | { kind: "training"; training: Training }
   | { kind: "material"; material: Material }
@@ -512,9 +503,14 @@ export function ParticipantsPage() {
   return <>
     <header className="admin-page-header participant-page-header">
       <div><p className="section-label">Peserta</p><h1>Pengelolaan peserta & sertifikat</h1><div className="context-indicators"><ActiveYearIndicator /><FundingSourceIndicator /></div></div>
-      {tab === "data" && <div className="page-header-actions"><button type="button" className="button" onClick={() => setParticipantCreateOpen(true)}><Plus /> Tambah Peserta</button><button type="button" className="button button--secondary" onClick={() => setParticipantLinksOpen(true)}>Link Peserta</button><button type="button" className="button button--secondary" onClick={() => setParticipantImportOpen(true)}><FileSpreadsheet /> Upload Peserta</button><button type="button" className="button participant-photo-upload-button" onClick={() => setPhotoImportOpen(true)}><Image /> Upload Foto</button></div>}
+      {tab === "data" && <div className="page-header-actions participant-header-actions">
+        <button type="button" className="button" onClick={() => setParticipantCreateOpen(true)}><Plus /> Tambah Peserta</button>
+        <button type="button" className="button button--secondary participant-link-button" onClick={() => setParticipantLinksOpen(true)}><Link2 /> Link Peserta</button>
+        <button type="button" className="button button--secondary" onClick={() => setParticipantImportOpen(true)}><FileSpreadsheet /> Upload Peserta</button>
+        <button type="button" className="button button--secondary" onClick={() => setPhotoImportOpen(true)}><Image /> Upload Foto</button>
+      </div>}
     </header>
-    <nav className="participant-tabs" aria-label="Menu peserta">{tabs.map((item) => { const Icon = item.icon; return <button type="button" key={item.id} className={tab === item.id ? "is-active" : ""} onClick={() => setTab(item.id)}><Icon />{item.label}</button>; })}</nav>
+    <nav className="catalog-tabs" aria-label="Menu peserta">{tabs.map((item) => { const Icon = item.icon; return <button type="button" key={item.id} className={tab === item.id ? "is-active" : ""} onClick={() => setTab(item.id)}><Icon />{item.label}</button>; })}</nav>
     {noticeTarget === "global" && message && <p className="form-message is-success">{message}</p>}{noticeTarget === "global" && error && <p className="form-message is-error">{error}</p>}
 
     {tab === "data" && <>
@@ -533,7 +529,7 @@ export function ParticipantsPage() {
               {participantSelectionMode && <td className="participant-selection-cell"><input className="participant-selection-checkbox" type="checkbox" checked={Boolean(participantSelection[participant.id])} aria-label={`Pilih peserta ${participant.name}`} onChange={() => toggleParticipantSelection(participant)} /></td>}
               <td>{(participantPagination.page - 1) * participantPagination.limit + index + 1}</td>
               <td><span className="participant-identity"><span className="participant-avatar">{participant.photo_key ? <img loading="lazy" decoding="async" src={withActiveFundingSource(`/api/admin/participants/participants/${participant.id}/photo`, activeFundingSource)} alt="" /> : <Image />}</span><span><strong>{participant.name}</strong><small>{[participant.birth_place, participant.birth_date ? formatDateForDisplay(participant.birth_date) : ""].filter(Boolean).join(", ") || "Data belum lengkap"}</small></span></span></td>
-              <td><span className="participant-nik" title={participant.nik_masked}>{participant.nik_masked.length > 6 ? `${participant.nik_masked.slice(0, 6)}…` : participant.nik_masked}</span></td>
+              <td><span className="participant-nik" title={participant.nik_masked}>{participant.nik_masked}</span></td>
               <td><span className="participant-training-name" title={participant.training_name}>{participant.training_name}</span></td>
               <td>{participant.cohort_name}</td>
               <td><StatusIcon active={Boolean(participant.is_active)} /></td>
@@ -547,8 +543,8 @@ export function ParticipantsPage() {
       {selectedParticipant && <ParticipantEditor id={selectedParticipant} activeYear={activeYear} catalog={catalog} onCancel={() => setSelectedParticipant(null)} onSaved={() => { setSelectedParticipant(null); report("Data peserta diperbarui."); }} onError={fail} />}
       {participantLinksOpen && <ParticipantLinksModal trainings={catalog.trainings} cohorts={catalog.cohorts} year={activeYear} onClose={() => setParticipantLinksOpen(false)} />}
       {participantCreateOpen && <ModalPortal onClose={() => setParticipantCreateOpen(false)}><section className="participant-modal" role="dialog" aria-modal="true" aria-labelledby="add-participant-title">
-        <header className="participant-modal__header"><div><p className="section-label">Peserta baru</p><h2 id="add-participant-title">Tambah Peserta</h2><p>Isi data peserta untuk pelatihan dan angkatan yang dipilih.</p></div><button type="button" className="participant-modal__close" aria-label="Tutup tambah peserta" onClick={() => setParticipantCreateOpen(false)}><X /></button></header>
-        <form className="participant-modal__form form-stack" onSubmit={(event) => void createParticipant(event)}><div className="participant-modal__grid"><label>Nama Lengkap<input name="name" required autoFocus /></label><TrainingCohortFields catalog={catalog} /><label>NIK<input name="nik" required inputMode="numeric" /></label><label>Tempat Lahir <small>(opsional)</small><input name="birthPlace" /></label><label>Tanggal Lahir <small>(opsional)</small><DateInput name="birthDate" /></label><label>Status<select value="active" disabled><option value="active">Aktif</option></select></label><label className="participant-modal__address">Alamat <small>(opsional)</small><textarea name="address" rows={3} placeholder="Dapat dilengkapi kemudian" /></label><label className="participant-modal__photo">Foto Peserta <small>(opsional)</small><span className="file-field"><Image /><input name="photo" type="file" accept="image/jpeg,image/png" /></span></label></div><footer className="participant-modal__actions"><button type="button" className="button button--secondary" onClick={() => setParticipantCreateOpen(false)}>Batal</button><button className="button"><UserPlus /> Simpan Peserta</button></footer></form>
+        <header className="participant-modal__header"><div><p className="section-label">Peserta baru</p><h2 id="add-participant-title">Tambah Peserta</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup tambah peserta" onClick={() => setParticipantCreateOpen(false)}><X /></button></header>
+        <form className="participant-modal__form form-stack" onSubmit={(event) => void createParticipant(event)}><div className="participant-modal__grid"><label>Nama Lengkap<input className="participant-name-input" name="name" required autoFocus autoCapitalize="characters" /></label><TrainingCohortFields catalog={catalog} /><label>NIK<input name="nik" required inputMode="numeric" /></label><label>Tempat Lahir<input name="birthPlace" /></label><label>Tanggal Lahir<DateInput name="birthDate" /></label><label className="participant-modal__address">Alamat<textarea name="address" rows={3} placeholder="Dapat dilengkapi kemudian" /></label><label className="participant-modal__photo">Foto Peserta<span className="file-field"><Image /><input name="photo" type="file" accept="image/jpeg,image/png,image/webp" /></span><small className="participant-modal__photo-hint">JPG, PNG, atau WebP · maksimal 5 MB.</small></label></div><footer className="participant-modal__actions"><button type="button" className="button button--secondary" onClick={() => setParticipantCreateOpen(false)}>Batal</button><button className="button"><UserPlus /> Simpan Peserta</button></footer></form>
       </section></ModalPortal>}
       {participantImportOpen && <ModalPortal onClose={closeParticipantImport} blocked={previewing || importing}><section className="participant-modal certificate-modal" role="dialog" aria-modal="true" aria-labelledby="import-participant-title">
         <header className="participant-modal__header"><div><p className="section-label">Import Excel</p><h2 id="import-participant-title">Upload Peserta</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup upload peserta" onClick={closeParticipantImport}><X /></button></header>
@@ -591,7 +587,7 @@ export function ParticipantsPage() {
 
     {tab === "cohorts" && <section className="panel cohort-management-panel">
       <div className="panel-heading cohort-management-heading">
-        <div><p className="section-label">Angkatan</p><h2>Daftar Angkatan</h2><FundingSourceIndicator /></div>
+        <div><FundingSourceIndicator /></div>
         <button type="button" className={showBulkCohortForm ? "button button--secondary" : "button"} onClick={() => { if (showBulkCohortForm) resetBulkCohortForm(); setShowBulkCohortForm((visible) => !visible); setError(null); setMessage(null); }}>
           {showBulkCohortForm ? <X /> : <Plus />}{showBulkCohortForm ? "Tutup Form" : "Buat Banyak Angkatan"}
         </button>
@@ -601,14 +597,12 @@ export function ParticipantsPage() {
       {noticeTarget === "cohort" && error && <p className="form-message is-error cohort-notice">{error}</p>}
 
       {showBulkCohortForm && <div className="cohort-generator">
-        <div className="cohort-generator__heading"><span className="heading-icon"><CalendarDays /></span><div><h3>Generate Angkatan Massal</h3><p>Isi data angkatan, periksa preview, lalu simpan seluruh angkatan sekaligus.</p></div></div>
         <form className="cohort-generator-form" onSubmit={previewBulkCohorts}>
           <label>Pelatihan<SearchableSelect required value={bulkCohortTrainingId} placeholder="Ketik atau pilih pelatihan" options={catalog.trainings.filter((training) => training.is_active).map((training) => ({ value: training.id, label: training.name }))} onValueChange={(value) => { setBulkCohortTrainingId(value); setCohortPreview([]); }} /></label>
-          <label>Sumber Pembiayaan<input value={fundingSourceLabel(activeFundingSource)} readOnly /></label>
-          <label>Mulai dari Angkatan<input type="number" min="1" value={bulkCohortForm.startNumber} onChange={(event) => { setBulkCohortForm((value) => ({ ...value, startNumber: Number(event.target.value) })); setCohortPreview([]); }} /></label>
+          <label>Mulai Angkatan<input type="number" min="1" value={bulkCohortForm.startNumber} onChange={(event) => { setBulkCohortForm((value) => ({ ...value, startNumber: Number(event.target.value) })); setCohortPreview([]); }} /></label>
           <label>Jumlah Angkatan<input type="number" min="1" max="100" value={bulkCohortForm.count} onChange={(event) => { setBulkCohortForm((value) => ({ ...value, count: Number(event.target.value) })); setCohortPreview([]); }} /></label>
-          <label>Tanggal Mulai Angkatan<DateInput required value={bulkCohortForm.firstStartDate} onValueChange={(date) => { setBulkCohortForm((value) => ({ ...value, firstStartDate: date })); setCohortPreview([]); }} /></label>
-          <label><span>Durasi Pelatihan <small>(hari)</small></span><input type="number" min="1" max="365" value={bulkCohortForm.durationDays} onChange={(event) => { const durationDays = Number(event.target.value); setBulkCohortForm((value) => ({ ...value, durationDays })); setCohortPreview((rows) => rows.map((row) => ({ ...row, endDate: addDays(row.startDate, durationDays - 1) }))); }} /></label>
+          <label>Tanggal Mulai<DateInput required value={bulkCohortForm.firstStartDate} onValueChange={(date) => { setBulkCohortForm((value) => ({ ...value, firstStartDate: date })); setCohortPreview([]); }} /></label>
+          <label><span>Durasi <small>(hari)</small></span><input type="number" min="1" max="365" value={bulkCohortForm.durationDays} onChange={(event) => { const durationDays = Number(event.target.value); setBulkCohortForm((value) => ({ ...value, durationDays })); setCohortPreview((rows) => rows.map((row) => ({ ...row, endDate: addDays(row.startDate, durationDays - 1) }))); }} /></label>
           <div className="cohort-generator-form__action"><button className="button" type="submit"><Eye /> Preview Angkatan</button></div>
         </form>
 
@@ -657,7 +651,7 @@ export function ParticipantsPage() {
       {tab === "certificate-workspace" && <CertificateWorkspace catalog={catalog} />}
 
       {tab === "certificates" && <><section className="panel certificate-settings"><div className="panel-heading"><div><p className="section-label">Pengaturan Global</p><h2>Overlay sertifikat cetak</h2><p>Pengaturan ini berlaku untuk seluruh pelatihan. Tanggal penerbitan otomatis memakai tanggal terakhir diklat.</p></div></div><form className="form-grid" onSubmit={(event) => void saveCertificateSettings(event)}><label>Tempat Penerbitan<input value={certificateSettings.issue_place} onChange={(event) => setCertificateSettings((value) => ({ ...value, issue_place: event.target.value }))} /></label><label>Pejabat Penandatangan<input value={certificateSettings.signer_name} onChange={(event) => setCertificateSettings((value) => ({ ...value, signer_name: event.target.value }))} /></label><label>Jabatan<input value={certificateSettings.signer_title} onChange={(event) => setCertificateSettings((value) => ({ ...value, signer_title: event.target.value }))} /></label><label>NIP<input value={certificateSettings.signer_nip} onChange={(event) => setCertificateSettings((value) => ({ ...value, signer_nip: event.target.value }))} /></label><label>Tanda tangan PNG transparan<input name="signature" type="file" accept="image/png" /></label><div className="form-actions"><button className="button">Simpan Pengaturan Global</button><button type="button" className="button button--secondary" onClick={() => void generateAll()}>Generate Semua Peserta Angkatan</button></div></form></section>
-      <section className="panel certificate-list-panel"><div className="panel-heading"><div><p className="section-label">PDF siap cetak</p><h2>Sertifikat Peserta</h2><p>Print: A4, Landscape, Scale 100% / Actual Size. Jangan gunakan Fit to Page.</p></div></div><div className="certificate-filters"><label>Pelatihan<select value={certificateTrainingId} onChange={(event) => { setCertificateTrainingId(event.target.value); setCertificateCohort(""); }}><option value="">Semua Pelatihan</option>{catalog.trainings.map((training) => <option value={training.id} key={training.id}>{training.name}</option>)}</select></label><label>Angkatan<select value={certificateCohort} onChange={(event) => setCertificateCohort(event.target.value)}><option value="">Semua Angkatan</option>{catalog.cohorts.filter((cohort) => !certificateTrainingId || cohort.training_id === certificateTrainingId).map((cohort) => <option value={cohort.id} key={cohort.id}>{cohort.name}</option>)}</select></label><label>Status<select value={certificateStatus} onChange={(event) => setCertificateStatus(event.target.value)}><option value="">Semua Status</option><option value="LULUS">Lulus</option><option value="BELUM_LULUS">Belum Lulus</option><option value="READY">Siap Generate</option></select></label></div><div className="data-table-wrap"><table className="clean-table"><thead><tr><th>Nama Peserta</th><th>NIK</th><th>Status</th><th>Nomor Sertifikat Resmi</th><th>Aksi</th></tr></thead><tbody>{filteredCertificates.map((participant) => <tr key={participant.participant_id}><td><strong>{participant.name}</strong><small>{participant.training_name} · {participant.cohort_name}</small></td><td>{participant.nik_masked}</td><td><span className={participant.graduation_status === "LULUS" ? "status-badge is-active" : "status-badge is-danger"}>{participant.graduation_status === "LULUS" ? "Lulus" : "Belum Lulus"}</span></td><td>{participant.graduation_status === "LULUS" && <div className="row-actions"><input aria-label={`Nomor sertifikat ${participant.name}`} value={certificateNumbers[participant.participant_id] ?? participant.certificate_number ?? ""} onChange={(event) => setCertificateNumbers((current) => ({ ...current, [participant.participant_id]: event.target.value }))} placeholder="Nomor resmi BDI" /><button className="button button--secondary button--small" onClick={() => void saveCertificateNumber(participant)}>Simpan Nomor</button></div>}</td><td>{participant.graduation_status === "LULUS" && <div className="row-actions"><button className="button button--secondary button--small" onClick={() => void generateCert(participant, "FRONT")}>Generate Depan</button><button className="button button--secondary button--small" onClick={() => void generateCert(participant, "BACK")}>Generate Belakang</button>{participant.certificate_id && <><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/preview?side=FRONT`}>Preview Depan</a><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/pdf?side=FRONT`}>Download Depan</a><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/pdf?side=BACK`}>Download Belakang</a></>}</div>}</td></tr>)}</tbody></table></div></section></>}
+      <section className="panel certificate-list-panel"><div className="panel-heading"><div><p className="section-label">PDF siap cetak</p><h2>Sertifikat Peserta</h2><p>Print: A4, Landscape, Scale 100% / Actual Size. Jangan gunakan Fit to Page.</p></div></div><div className="certificate-filters"><label>Pelatihan<select value={certificateTrainingId} onChange={(event) => { setCertificateTrainingId(event.target.value); setCertificateCohort(""); }}><option value="">Semua Pelatihan</option>{catalog.trainings.map((training) => <option value={training.id} key={training.id}>{training.name}</option>)}</select></label><label>Angkatan<select value={certificateCohort} onChange={(event) => setCertificateCohort(event.target.value)}><option value="">Semua Angkatan</option>{catalog.cohorts.filter((cohort) => !certificateTrainingId || cohort.training_id === certificateTrainingId).map((cohort) => <option value={cohort.id} key={cohort.id}>{cohort.name}</option>)}</select></label><label>Status<select value={certificateStatus} onChange={(event) => setCertificateStatus(event.target.value)}><option value="">Semua Status</option><option value="LULUS">Lulus</option><option value="BELUM_LULUS">Belum Lulus</option><option value="READY">Siap Generate</option></select></label></div><div className="data-table-wrap"><table className="clean-table"><thead><tr><th>Nama Peserta</th><th>NIK</th><th>Status</th><th>Nomor Sertifikat Resmi</th><th>Aksi</th></tr></thead><tbody>{filteredCertificates.map((participant) => <tr key={participant.participant_id}><td><strong>{participant.name}</strong><small>{participant.training_name} · {participant.cohort_name}</small></td><td>{participant.nik_masked}</td><td><span className={participant.graduation_status === "LULUS" ? "status-badge is-active" : "status-badge is-danger"}>{participant.graduation_status === "LULUS" ? "Lulus" : participant.graduation_status === "REQUIREMENTS_UNCONFIGURED" ? "Persyaratan kelulusan belum diatur" : "Belum Lulus"}</span></td><td>{participant.graduation_status === "LULUS" && <div className="row-actions"><input aria-label={`Nomor sertifikat ${participant.name}`} value={certificateNumbers[participant.participant_id] ?? participant.certificate_number ?? ""} onChange={(event) => setCertificateNumbers((current) => ({ ...current, [participant.participant_id]: event.target.value }))} placeholder="Nomor resmi BDI" /><button className="button button--secondary button--small" onClick={() => void saveCertificateNumber(participant)}>Simpan Nomor</button></div>}</td><td>{participant.graduation_status === "LULUS" && <div className="row-actions"><button className="button button--secondary button--small" onClick={() => void generateCert(participant, "FRONT")}>Generate Depan</button><button className="button button--secondary button--small" onClick={() => void generateCert(participant, "BACK")}>Generate Belakang</button>{participant.certificate_id && <><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/preview?side=FRONT`}>Preview Depan</a><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/pdf?side=FRONT`}>Download Depan</a><a className="text-button" target="_blank" rel="noreferrer" href={`/api/admin/participants/certificates/${participant.certificate_id}/pdf?side=BACK`}>Download Belakang</a></>}</div>}</td></tr>)}</tbody></table></div></section></>}
 
       <ConfirmDeleteModal
         open={Boolean(deleteTarget)}
@@ -682,316 +676,442 @@ function CertificateWorkspace({ catalog }: { catalog: Catalog }) {
   const { jobs: downloadJobs, startDownload } = useDownloadManager();
   const [trainingId, setTrainingId] = useState("");
   const [cohortId, setCohortId] = useState("");
-  const [settings, setSettings] = useState<CertificateSettings>(emptyCertificateSettings);
-  const [numbers, setNumbers] = useState<Record<string, string>>({});
-  const [letterNumbers, setLetterNumbers] = useState<Record<string, string>>({});
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [preview, setPreview] = useState<Certificate | null>(null);
   const [letterPreview, setLetterPreview] = useState<Certificate | null>(null);
   const [previewSide, setPreviewSide] = useState<"FRONT" | "BACK">("FRONT");
-  const [certificateStart, setCertificateStart] = useState("");
-  const [letterStart, setLetterStart] = useState("");
-  const [certificateNumberFormat, setCertificateNumberFormat] = useState("");
-  const [letterNumberFormat, setLetterNumberFormat] = useState("");
-  const [bulkSaving, setBulkSaving] = useState(false);
-  const [overwriteConfirmOpen, setOverwriteConfirmOpen] = useState(false);
-  const [numberingTarget, setNumberingTarget] = useState<DocumentNumberKind | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<Certificate[]>([]);
   const [nameSort, setNameSort] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState<PaginationMeta>({ page: 1, limit: ADMIN_PAGE_SIZE, total: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: ADMIN_PAGE_SIZE,
+    total: 0,
+    totalPages: 1,
+  });
   const [loading, setLoading] = useState(false);
-  const timers = useRef<Record<string, number>>({});
-  const previousIssueDate = useRef("");
-  useAutoDismiss(success, setSuccess);
+  const rowsRequest = useRef(0);
+  const { activeFundingSource } = useActiveFundingSource();
   useAutoDismiss(error, setError);
 
-  const cohorts = catalog.cohorts.filter((cohort) => !trainingId || cohort.training_id === trainingId);
-  const issueDate = cohorts.find((cohort) => cohort.id === cohortId)?.end_date ?? "";
-  const loadRows = useCallback(async (requestedPage = page) => {
-    setLoading(true);
-    try {
-      const query = new URLSearchParams({ year: String(activeYear), page: String(requestedPage), limit: String(ADMIN_PAGE_SIZE) });
-      if (trainingId) query.set("trainingId", trainingId);
-      if (cohortId) query.set("cohortId", cohortId);
-      query.set("sortName", nameSort);
-      const result = await adminQuery<{ certificates: Certificate[]; pagination: PaginationMeta }>(`/api/admin/participants/certificates?${query}`);
-      if (requestedPage > result.pagination.totalPages) { setPage(result.pagination.totalPages); return; }
-      setRows(result.certificates); setPagination(result.pagination);
-    } finally { setLoading(false); }
-  }, [activeYear, cohortId, nameSort, page, trainingId]);
-
-  useEffect(() => { void loadRows().catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Dokumen peserta tidak dapat dimuat.")); }, [loadRows]);
-  useEffect(() => { setPage(1); }, [activeYear, cohortId, trainingId]);
-
-  useEffect(() => {
-    void adminQuery<{ settings: CertificateSettings }>("/api/admin/participants/certificate-settings")
-      .then((result) => {
-        setSettings(result.settings);
-      })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Pengaturan sertifikat tidak dapat dimuat."));
-  }, []);
-  useEffect(() => () => Object.values(timers.current).forEach((timer) => window.clearTimeout(timer)), []);
-  useEffect(() => {
-    const previousDate = previousIssueDate.current;
-    setCertificateNumberFormat((current) => !current || current === fullDocumentNumber("certificate", "[isi nomor]", previousDate)
-      ? fullDocumentNumber("certificate", "[isi nomor]", issueDate)
-      : current);
-    setLetterNumberFormat((current) => !current || current === fullDocumentNumber("letter", "[isi nomor]", previousDate)
-      ? fullDocumentNumber("letter", "[isi nomor]", issueDate)
-      : current);
-    previousIssueDate.current = issueDate;
-  }, [issueDate]);
-
-  async function persistNumber(certificate: Certificate, number = numbers[certificate.participant_id] ?? certificate.certificate_number ?? "") {
-    const certificateNumber = number.trim();
-    if (!certificateNumber) return false;
-    const key = `certificate-${certificate.participant_id}`;
-    window.clearTimeout(timers.current[key]);
-    setSavingKey(key); setError(null);
-    try {
-      await adminMutation(`/api/admin/participants/certificates/${certificate.participant_id}/number`, { method: "PUT", body: JSON.stringify({ certificateNumber }) });
-      await loadRows();
-      return true;
-    } catch (reason) {
-      setError(reason instanceof AdminApiError ? reason.message : "Nomor sertifikat tidak dapat disimpan.");
-      return false;
-    } finally { setSavingKey(null); }
-  }
-  function updateNumber(certificate: Certificate, value: string) {
-    setNumbers((current) => ({ ...current, [certificate.participant_id]: value }));
-    const key = `certificate-${certificate.participant_id}`;
-    window.clearTimeout(timers.current[key]);
-    timers.current[key] = window.setTimeout(() => { void persistNumber(certificate, value); }, 700);
-  }
-  async function persistLetterNumber(certificate: Certificate, number = letterNumbers[certificate.participant_id] ?? certificate.completion_letter_number ?? "") {
-    const completionLetterNumber = number.trim();
-    if (!completionLetterNumber) return false;
-    const key = `letter-${certificate.participant_id}`;
-    window.clearTimeout(timers.current[key]);
-    setSavingKey(key); setError(null);
-    try {
-      await adminMutation(`/api/admin/participants/completion-letters/${certificate.participant_id}/number`, { method: "PUT", body: JSON.stringify({ completionLetterNumber }) });
-      await loadRows();
-      return true;
-    } catch (reason) {
-      setError(reason instanceof AdminApiError ? reason.message : "Nomor surat tidak dapat disimpan.");
-      return false;
-    } finally { setSavingKey(null); }
-  }
-  function updateLetterNumber(certificate: Certificate, value: string) {
-    setLetterNumbers((current) => ({ ...current, [certificate.participant_id]: value }));
-    const key = `letter-${certificate.participant_id}`;
-    window.clearTimeout(timers.current[key]);
-    timers.current[key] = window.setTimeout(() => { void persistLetterNumber(certificate, value); }, 700);
-  }
-  async function openPreview(certificate: Certificate) {
-    const number = numbers[certificate.participant_id] ?? certificate.certificate_number ?? "";
-    if (number.trim()) await persistNumber(certificate, number);
-    setPreview({ ...certificate, certificate_number: number.trim() || null }); setPreviewSide("FRONT");
-  }
-  async function openLetterPreview(certificate: Certificate) {
-    const number = letterNumbers[certificate.participant_id] ?? certificate.completion_letter_number ?? "";
-    if (number.trim()) await persistLetterNumber(certificate, number);
-    setLetterPreview({ ...certificate, completion_letter_number: number.trim() || null });
-  }
-  function existingCertificateNumber(certificate: Certificate) {
-    return (numbers[certificate.participant_id] ?? certificate.certificate_number ?? "").trim();
-  }
-  function existingLetterNumber(certificate: Certificate) {
-    return (letterNumbers[certificate.participant_id] ?? certificate.completion_letter_number ?? "").trim();
-  }
-  function validateBulkNumberInput(target: DocumentNumberKind) {
-    const isCertificate = target === "certificate";
-    const startNumber = isCertificate ? certificateStart : letterStart;
-    const format = isCertificate ? certificateNumberFormat : letterNumberFormat;
-    const label = isCertificate ? "Sertifikat" : "Surat";
-    if (!/^\d+$/u.test(startNumber)) {
-      setError(`Nomor awal ${label} wajib berupa angka.`);
-      return false;
-    }
-    if (!format.includes("[isi nomor]")) {
-      setError(`Format Nomor ${label} wajib memuat penanda [isi nomor].`);
-      return false;
-    }
-    if (!issueDate) {
-      setError("Tanggal selesai angkatan belum tersedia.");
-      return false;
-    }
-    return true;
-  }
-  async function loadNumberingTargets() {
-    const query = new URLSearchParams({ year: String(activeYear) });
-    if (trainingId) query.set("trainingId", trainingId);
-    if (cohortId) query.set("cohortId", cohortId);
-    query.set("sortName", nameSort);
-    const result = await adminQuery<{ certificates: Certificate[] }>(`/api/admin/participants/certificates/numbering-targets?${query}`);
-    return result.certificates.filter((certificate) => certificate.graduation_status === "LULUS");
-  }
-  async function requestBulkNumbering(target: DocumentNumberKind) {
-    setError(null); setSuccess(null);
-    if (!trainingId) { setError("Pilih pelatihan terlebih dahulu."); return; }
-    if (!validateBulkNumberInput(target)) return;
-    setBulkSaving(true);
-    try {
-      const passedRows = await loadNumberingTargets();
-      if (!passedRows.length) { setError("Tidak ada peserta lulus pada hasil filter yang dapat diberi nomor."); return; }
-      setNumberingTarget(target);
-      const hasExistingNumber = target === "certificate"
-        ? passedRows.some(existingCertificateNumber)
-        : passedRows.some(existingLetterNumber);
-      if (hasExistingNumber) {
-        setOverwriteConfirmOpen(true);
+  const cohorts = catalog.cohorts.filter(
+    (cohort) => !trainingId || cohort.training_id === trainingId,
+  );
+  const loadRows = useCallback(
+    async (requestedPage = page) => {
+      const requestId = ++rowsRequest.current;
+      if (!trainingId || !cohortId) {
+        setRows([]);
+        setLoading(false);
         return;
       }
-      await applyBulkNumbers("overwrite", target, passedRows);
-    } catch (reason) {
-      setError(reason instanceof AdminApiError ? reason.message : "Peserta lulus tidak dapat dimuat.");
-    } finally { setBulkSaving(false); }
+      setLoading(true);
+      try {
+        const query = new URLSearchParams({
+          year: String(activeYear),
+          page: String(requestedPage),
+          limit: String(ADMIN_PAGE_SIZE),
+        });
+        if (trainingId) query.set("trainingId", trainingId);
+        if (cohortId) query.set("cohortId", cohortId);
+        query.set("sortName", nameSort);
+        const result = await adminQuery<{
+          certificates: Certificate[];
+          pagination: PaginationMeta;
+        }>(`/api/admin/participants/certificates?${query}`);
+        if (requestId !== rowsRequest.current) return;
+        if (requestedPage > result.pagination.totalPages) {
+          setPage(result.pagination.totalPages);
+          return;
+        }
+        setRows(result.certificates);
+        setPagination(result.pagination);
+      } finally {
+        if (requestId === rowsRequest.current) setLoading(false);
+      }
+    },
+    [activeYear, cohortId, nameSort, page, trainingId],
+  );
+
+  useEffect(() => {
+    void loadRows().catch((reason: unknown) =>
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : "Dokumen peserta tidak dapat dimuat.",
+      ),
+    );
+  }, [loadRows]);
+  useEffect(() => {
+    setPage(1);
+  }, [activeYear, cohortId, trainingId]);
+
+  useEffect(() => {
+    setTrainingId("");
+    setCohortId("");
+  }, [activeYear, activeFundingSource]);
+  useEffect(() => {
+    setPreview(null);
+    setLetterPreview(null);
+  }, [trainingId, cohortId]);
+  function openPreview(certificate: Certificate) {
+    setPreview(certificate);
+    setPreviewSide("FRONT");
   }
-  async function applyBulkNumbers(mode: BulkNumberMode, target = numberingTarget, targets?: Certificate[]) {
-    setOverwriteConfirmOpen(false);
-    if (!target || !validateBulkNumberInput(target)) return;
-    let passedRows: Certificate[];
-    try {
-      passedRows = targets ?? await loadNumberingTargets();
-    } catch (reason) {
-      setError(reason instanceof AdminApiError ? reason.message : "Peserta lulus tidak dapat dimuat.");
+  function openLetterPreview(certificate: Certificate) {
+    setLetterPreview(certificate);
+  }
+  async function downloadAll(kind: "digital" | "print" | "letters") {
+    if (!trainingId || !cohortId) {
+      setError("Pilih pelatihan dan angkatan terlebih dahulu.");
       return;
     }
-    if (!passedRows.length) { setError("Tidak ada peserta lulus pada hasil filter yang dapat diberi nomor."); return; }
-    const entries: BulkDocumentNumberEntry[] = [];
-    const nextNumbers = { ...numbers };
-    const nextLetterNumbers = { ...letterNumbers };
-    passedRows.forEach((certificate, index) => {
-      const entry: BulkDocumentNumberEntry = { participantId: certificate.participant_id };
-      if (target === "certificate" && (mode === "overwrite" || !existingCertificateNumber(certificate))) {
-        entry.certificateNumber = applyDocumentNumberFormat(certificateNumberFormat, sequenceNumber(certificateStart, index));
-        nextNumbers[certificate.participant_id] = entry.certificateNumber;
-      }
-      if (target === "letter" && (mode === "overwrite" || !existingLetterNumber(certificate))) {
-        entry.completionLetterNumber = applyDocumentNumberFormat(letterNumberFormat, sequenceNumber(letterStart, index));
-        nextLetterNumbers[certificate.participant_id] = entry.completionLetterNumber;
-      }
-      if (entry.certificateNumber || entry.completionLetterNumber) entries.push(entry);
-    });
-    if (!entries.length) {
-      setSuccess("Seluruh nomor pada peserta lulus sudah terisi.");
-      return;
-    }
-    const previousNumbers = numbers;
-    const previousLetterNumbers = letterNumbers;
-    passedRows.forEach((certificate) => window.clearTimeout(timers.current[`${target}-${certificate.participant_id}`]));
-    setNumbers(nextNumbers); setLetterNumbers(nextLetterNumbers); setBulkSaving(true); setError(null);
-    try {
-      const result = await adminMutation<{ participantsUpdated: number; numbersUpdated: number }>(
-        "/api/admin/participants/document-numbers/bulk",
-        { method: "PUT", body: JSON.stringify({ entries }) }
-      );
-      setSuccess(`${result.numbersUpdated} nomor ${target === "certificate" ? "sertifikat" : "surat"} berhasil diterapkan ke ${result.participantsUpdated} peserta.`);
-      await loadRows();
-    } catch (reason) {
-      setNumbers(previousNumbers); setLetterNumbers(previousLetterNumbers);
-      setError(reason instanceof AdminApiError ? reason.message : "Nomor dokumen tidak dapat diterapkan.");
-    } finally {
-      setBulkSaving(false);
-      setNumberingTarget(null);
-    }
-  }
-  async function downloadAll(kind: "certificates" | "letters") {
-    if (!trainingId || !cohortId) { setError("Pilih pelatihan dan angkatan terlebih dahulu."); return; }
     setError(null);
-    const isCertificate = kind === "certificates";
+    const isCertificate = kind !== "letters";
     await startDownload({
       key: `participant-documents-${kind}`,
-      label: isCertificate ? "Semua Sertifikat" : "Semua Surat Keterangan",
-      fileName: isCertificate ? "sertifikat-bdi.zip" : "surat-keterangan-bdi.zip",
-      ...(isCertificate
-        ? { prepare: () => prepareCertificatePrintArchive(trainingId, cohortId) }
+      label: kind === "digital" ? "Sertifikat Digital" : kind === "print" ? "Sertifikat Cetak" : "Surat Keterangan",
+      fileName: isCertificate
+        ? `sertifikat-${kind}-bdi.zip`
+        : "surat-keterangan-bdi.zip",
+      ...(kind !== "letters"
+        ? {
+            prepare: () => prepareCertificateArchive(trainingId, cohortId, kind),
+          }
         : {
             path: "/api/admin/participants/completion-letters/download-all",
-            init: { method: "POST", body: JSON.stringify({ trainingId, cohortId }) },
+            init: {
+              method: "POST",
+              body: JSON.stringify({ trainingId, cohortId }),
+            },
           }),
     });
   }
 
-  const downloadingCertificates = downloadJobs["participant-documents-certificates"]?.status === "preparing";
-  const downloadingLetters = downloadJobs["participant-documents-letters"]?.status === "preparing";
+  const downloadingDigital =
+    downloadJobs["participant-documents-digital"]?.status === "preparing";
+  const downloadingPrint =
+    downloadJobs["participant-documents-print"]?.status === "preparing";
+  const downloadingLetters =
+    downloadJobs["participant-documents-letters"]?.status === "preparing";
 
-  return <section className="panel certificate-workspace">
-    <header className="certificate-workspace__header"><div><p className="section-label">Dokumen Kelulusan</p><h2>Sertifikat & Surat Keterangan</h2><p>Sertifikat menggunakan A4 Landscape; Surat Keterangan menggunakan A4 Portrait.</p></div><button type="button" className="button button--secondary" onClick={() => setSettingsOpen(true)}>Pengaturan Sertifikat</button></header>
-    <div className="certificate-workspace__filters"><label>Pelatihan<SearchableSelect value={trainingId} placeholder="Ketik atau pilih pelatihan" options={catalog.trainings.map((training) => ({ value: training.id, label: training.name }))} onValueChange={(value) => { setTrainingId(value); setCohortId(""); }} /></label><label>Angkatan<select value={cohortId} disabled={!trainingId} onChange={(event) => setCohortId(event.target.value)}><option value="">Pilih angkatan</option>{cohorts.map((cohort) => <option value={cohort.id} key={cohort.id}>{cohortDisplayName(cohort)}</option>)}</select></label></div>
-    <section className="certificate-number-bulk"><div className="certificate-number-bulk__rows"><div className="certificate-number-bulk__row"><label>Format Nomor Sertifikat<input value={certificateNumberFormat} onChange={(event) => setCertificateNumberFormat(event.target.value)} placeholder={fullDocumentNumber("certificate", "[isi nomor]", issueDate)} /></label><label>Nomor Awal Sertifikat<input value={certificateStart} onChange={(event) => setCertificateStart(event.target.value.replace(/\D/gu, ""))} inputMode="numeric" placeholder="Contoh: 1237" /></label><button type="button" className="button" disabled={!trainingId || bulkSaving} onClick={() => void requestBulkNumbering("certificate")}>{bulkSaving && numberingTarget === "certificate" ? "Menerapkan…" : "Terapkan"}</button></div><div className="certificate-number-bulk__row"><label>Format Nomor Surat<input value={letterNumberFormat} onChange={(event) => setLetterNumberFormat(event.target.value)} placeholder={fullDocumentNumber("letter", "[isi nomor]", issueDate)} /></label><label>Nomor Awal Surat<input value={letterStart} onChange={(event) => setLetterStart(event.target.value.replace(/\D/gu, ""))} inputMode="numeric" placeholder="Contoh: 0456" /></label><button type="button" className="button" disabled={!trainingId || bulkSaving} onClick={() => void requestBulkNumbering("letter")}>{bulkSaving && numberingTarget === "letter" ? "Menerapkan…" : "Terapkan"}</button></div></div><p className="certificate-number-bulk__sort-note">Penomoran mengikuti urutan Nama Peserta {nameSort === "asc" ? "A–Z" : "Z–A"} dari baris paling atas.</p></section>
-    {success && <p className="form-message is-success" role="status">{success}</p>}
-    {error && <p className="form-message is-error" role="alert">{error}</p>}
-    <div className="data-table-wrap"><table className="clean-table certificate-workspace__table certificate-document-table"><thead><tr><th><span className="certificate-name-heading">Nama Peserta<button type="button" className="certificate-name-sort" aria-label={`Urutkan nama ${nameSort === "asc" ? "Z ke A" : "A ke Z"}`} title={`Urutan nama ${nameSort === "asc" ? "A–Z" : "Z–A"}`} onClick={() => { setPage(1); setNameSort((current) => current === "asc" ? "desc" : "asc"); }}>{nameSort === "asc" ? "A–Z" : "Z–A"}</button></span></th><th>Status</th><th>Nomor Sertifikat</th><th>Nomor Surat</th><th>Aksi</th></tr></thead><tbody>{rows.map((certificate) => <tr key={certificate.participant_id}><td><strong>{certificate.name}</strong><small>{certificate.training_name} · {certificate.cohort_name}</small></td><td><span className={certificate.graduation_status === "LULUS" ? "status-badge is-active" : "status-badge is-danger"}>{certificate.graduation_status === "LULUS" ? "Lulus" : "Belum lulus"}</span></td><td>{certificate.graduation_status === "LULUS" ? <><input aria-label={`Nomor sertifikat ${certificate.name}`} value={numbers[certificate.participant_id] ?? certificate.certificate_number ?? ""} onChange={(event) => updateNumber(certificate, event.target.value)} onBlur={() => void persistNumber(certificate)} placeholder={fullDocumentNumber("certificate", "[isi nomor]", issueDate)} />{savingKey === `certificate-${certificate.participant_id}` && <small className="certificate-autosave">Menyimpan…</small>}</> : "—"}</td><td>{certificate.graduation_status === "LULUS" ? <><input aria-label={`Nomor surat ${certificate.name}`} value={letterNumbers[certificate.participant_id] ?? certificate.completion_letter_number ?? ""} onChange={(event) => updateLetterNumber(certificate, event.target.value)} onBlur={() => void persistLetterNumber(certificate)} placeholder={fullDocumentNumber("letter", "[isi nomor]", issueDate)} />{savingKey === `letter-${certificate.participant_id}` && <small className="certificate-autosave">Menyimpan…</small>}</> : "—"}</td><td>{certificate.graduation_status === "LULUS" ? <div className="certificate-document-actions"><button type="button" className="button button--secondary button--small" onClick={() => void openPreview(certificate)}>Preview Sertifikat</button><button type="button" className="button button--secondary button--small" onClick={() => void openLetterPreview(certificate)}>Preview Surat</button></div> : "—"}</td></tr>)}</tbody></table>{trainingId && cohortId && !rows.length && <p className="empty-state">Belum ada peserta pada angkatan ini.</p>}</div>
-    <Pagination pagination={pagination} itemLabel="peserta" loading={loading} onPageChange={setPage} />
-    <footer className="certificate-workspace__footer certificate-workspace__footer--documents"><div className="certificate-batch-actions"><button type="button" className="button button--secondary" disabled={!trainingId || !cohortId || downloadingCertificates} onClick={() => void downloadAll("certificates")}><Download />{downloadingCertificates ? "Menyiapkan…" : "Download Semua Sertifikat"}</button><button type="button" className="button button--secondary" disabled={!trainingId || !cohortId || downloadingLetters} onClick={() => void downloadAll("letters")}><Download />{downloadingLetters ? "Menyiapkan…" : "Download Semua Surat Keterangan"}</button></div></footer>
-    {settingsOpen && <CertificateSettingsModal settings={settings} onChange={setSettings} onSaved={() => setSuccess("Pengaturan sertifikat global berhasil disimpan.")} onClose={() => setSettingsOpen(false)} />}
-    {preview && <CertificatePreviewModal certificate={preview} side={previewSide} onSideChange={setPreviewSide} onClose={() => setPreview(null)} />}
-    {letterPreview && <CompletionLetterPreviewModal certificate={letterPreview} onClose={() => setLetterPreview(null)} />}
-    {overwriteConfirmOpen && <NumberOverwriteModal busy={bulkSaving} onCancel={() => { setOverwriteConfirmOpen(false); setNumberingTarget(null); }} onOverwrite={() => void applyBulkNumbers("overwrite")} onFillEmpty={() => void applyBulkNumbers("empty")} />}
-  </section>;
+  return (
+    <section className="panel certificate-workspace">
+      <header className="certificate-workspace__header">
+        <div>
+          <h2>Sertifikat & Surat Keterangan</h2>
+        </div>
+      </header>
+      <div className="certificate-workspace__filters">
+        <label>
+          Pelatihan
+          <SearchableSelect
+            value={trainingId}
+            placeholder="Ketik atau pilih pelatihan"
+            options={catalog.trainings.map((training) => ({
+              value: training.id,
+              label: training.name,
+            }))}
+            onValueChange={(value) => {
+              setTrainingId(value);
+              setCohortId("");
+            }}
+          />
+        </label>
+        <label>
+          Angkatan
+          <select
+            value={cohortId}
+            disabled={!trainingId}
+            onChange={(event) => setCohortId(event.target.value)}
+          >
+            <option value="">Pilih angkatan</option>
+            {cohorts.map((cohort) => (
+              <option value={cohort.id} key={cohort.id}>
+                {cohortDisplayName(cohort)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <CertificateControls
+        trainingId={trainingId}
+        cohortId={cohortId}
+        sortName={nameSort}
+        onApplied={async () => {
+          setPreview(null);
+          setLetterPreview(null);
+          await loadRows();
+        }}
+      />
+      {error && (
+        <p className="form-message is-error" role="alert">
+          {error}
+        </p>
+      )}
+      {trainingId && cohortId && (
+        <>
+          <div className="data-table-wrap">
+            <table className="clean-table certificate-workspace__table certificate-document-table">
+              <thead>
+                <tr>
+                  <th>
+                    <span className="certificate-name-heading">
+                      Nama Peserta
+                      <button
+                        type="button"
+                        className="certificate-name-sort"
+                        aria-label={`Urutkan nama ${nameSort === "asc" ? "Z ke A" : "A ke Z"}`}
+                        title={`Urutan nama ${nameSort === "asc" ? "A–Z" : "Z–A"}`}
+                        onClick={() => {
+                          setPage(1);
+                          setNameSort((current) =>
+                            current === "asc" ? "desc" : "asc",
+                          );
+                        }}
+                      >
+                        {nameSort === "asc" ? "A–Z" : "Z–A"}
+                      </button>
+                    </span>
+                  </th>
+                  <th>Status</th>
+                  <th>Nomor Sertifikat</th>
+                  <th>Nomor Surat</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((certificate) => (
+                  <tr key={certificate.participant_id}>
+                    <td>
+                      <strong>{certificate.name}</strong>
+                      <small>
+                        {certificate.training_name} · {certificate.cohort_name}
+                      </small>
+                    </td>
+                    <td>
+                      <span
+                        className={
+                          certificate.graduation_status === "LULUS"
+                            ? "status-badge is-active"
+                            : certificate.graduation_status ===
+                                "REQUIREMENTS_UNCONFIGURED"
+                              ? "status-badge"
+                              : "status-badge is-danger"
+                        }
+                      >
+                        {certificate.graduation_status === "LULUS"
+                          ? "Lulus"
+                          : certificate.graduation_status ===
+                              "REQUIREMENTS_UNCONFIGURED"
+                            ? "Persyaratan kelulusan belum diatur"
+                            : "Belum lulus"}
+                      </span>
+                    </td>
+                    <td>{certificate.certificate_number || "—"}</td>
+                    <td>{certificate.completion_letter_number || "—"}</td>
+                    <td>
+                      {certificate.graduation_status === "LULUS" ? (
+                        <div className="certificate-document-actions">
+                          <button
+                            type="button"
+                            className="button button--secondary button--small"
+                            onClick={() => void openPreview(certificate)}
+                          >
+                            Preview Sertifikat
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--secondary button--small"
+                            onClick={() => void openLetterPreview(certificate)}
+                          >
+                            Preview Surat
+                          </button>
+                        </div>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {trainingId && cohortId && !rows.length && (
+              <p className="empty-state">
+                Belum ada peserta pada angkatan ini.
+              </p>
+            )}
+          </div>
+          <Pagination
+            pagination={pagination}
+            itemLabel="peserta"
+            loading={loading}
+            onPageChange={setPage}
+          />
+          <footer className="certificate-workspace__footer certificate-workspace__footer--documents">
+            <div className="certificate-batch-actions">
+              <button
+                type="button"
+                className="button button--secondary"
+                disabled={!trainingId || !cohortId || downloadingDigital}
+                onClick={() => void downloadAll("digital")}
+              >
+                <Download />
+                {downloadingDigital
+                  ? "Menyiapkan…"
+                  : "Download Sertifikat Digital"}
+              </button>
+              <button
+                type="button"
+                className="button button--secondary"
+                disabled={!trainingId || !cohortId || downloadingPrint}
+                onClick={() => void downloadAll("print")}
+              >
+                <Download />
+                {downloadingPrint
+                  ? "Menyiapkan…"
+                  : "Download Sertifikat Cetak"}
+              </button>
+              <button
+                type="button"
+                className="button button--secondary"
+                disabled={!trainingId || !cohortId || downloadingLetters}
+                onClick={() => void downloadAll("letters")}
+              >
+                <Download />
+                {downloadingLetters
+                  ? "Menyiapkan…"
+                  : "Download Surat Keterangan"}
+              </button>
+            </div>
+          </footer>
+        </>
+      )}
+      {preview && (
+        <CertificatePreviewModal
+          certificate={preview}
+          side={previewSide}
+          onSideChange={setPreviewSide}
+          onClose={() => setPreview(null)}
+        />
+      )}
+      {letterPreview && (
+        <CompletionLetterPreviewModal
+          certificate={letterPreview}
+          onClose={() => setLetterPreview(null)}
+        />
+      )}
+    </section>
+  );
 }
 
-function NumberOverwriteModal({ busy, onCancel, onOverwrite, onFillEmpty }: { busy: boolean; onCancel: () => void; onOverwrite: () => void; onFillEmpty: () => void }) {
-  return <ModalPortal onClose={onCancel} blocked={busy}><section className="participant-modal number-overwrite-modal" role="dialog" aria-modal="true" aria-labelledby="number-overwrite-title"><header className="participant-modal__header"><div><p className="section-label">Konfirmasi Penomoran</p><h2 id="number-overwrite-title">Sebagian nomor sudah terisi</h2><p>Timpa nomor yang sudah ada?</p></div><button type="button" className="participant-modal__close" aria-label="Tutup konfirmasi" disabled={busy} onClick={onCancel}><X /></button></header><div className="number-overwrite-modal__body"><p>Nomor lama dapat diganti. Pilih “Timpa & urutkan ulang” untuk membuat ulang seluruh nomor sesuai urutan nama pada tabel dari baris paling atas.</p></div><footer className="participant-modal__actions"><button type="button" className="button button--secondary" disabled={busy} onClick={onCancel}>Batal</button><button type="button" className="button" disabled={busy} onClick={onFillEmpty}>Isi yang masih kosong saja</button><button type="button" className="button button--secondary" disabled={busy} onClick={onOverwrite}>Timpa & urutkan ulang</button></footer></section></ModalPortal>;
-}
-
-function CertificateSettingsModal({ settings, onChange, onSaved, onClose }: { settings: CertificateSettings; onChange: (settings: CertificateSettings) => void; onSaved: () => void; onClose: () => void }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (saving) return;
-    const form = new FormData(event.currentTarget);
-    const file = form.get("signature");
-    if (file instanceof File && file.size && (!["image/png", "image/jpeg"].includes(file.type) || file.size > 8_000_000)) {
-      setError("Tanda tangan harus berupa file PNG atau JPG maksimal 8 MB.");
-      return;
-    }
-
-    setSaving(true);
-    setError(null);
-    try {
-      await adminMutation("/api/admin/participants/certificate-settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          signerName: settings.signer_name.trim(),
-          signerTitle: settings.signer_title.trim(),
-          signerNip: settings.signer_nip.trim(),
-          issuePlace: settings.issue_place.trim(),
-        }),
-      });
-      if (file instanceof File && file.size) {
-        const assets = new FormData();
-        assets.set("signature", file);
-        await adminUpload("/api/admin/participants/certificate-settings/assets", assets);
-      }
-      const latest = await adminQuery<{ settings: CertificateSettings }>("/api/admin/participants/certificate-settings");
-      onChange(latest.settings);
-      onSaved();
-      onClose();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Pengaturan sertifikat gagal disimpan.");
-    } finally {
-      setSaving(false);
-    }
-  }
-  return <ModalPortal onClose={onClose} blocked={saving}><section className="participant-modal certificate-modal" role="dialog" aria-modal="true" aria-labelledby="certificate-settings-title"><header className="participant-modal__header"><div><p className="section-label">Pengaturan Global</p><h2 id="certificate-settings-title">Pengaturan Sertifikat</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup pengaturan sertifikat" disabled={saving} onClick={onClose}><X /></button></header><form className="participant-modal__form certificate-settings-form" onSubmit={(event) => void submit(event)}><div className="participant-modal__grid"><label>Tempat penerbitan<input value={settings.issue_place} onChange={(event) => onChange({ ...settings, issue_place: event.target.value })} /></label><label>Nama pejabat<input value={settings.signer_name} onChange={(event) => onChange({ ...settings, signer_name: event.target.value })} /></label><label>Jabatan<input value={settings.signer_title} onChange={(event) => onChange({ ...settings, signer_title: event.target.value })} /></label><label>NIP<input value={settings.signer_nip} onChange={(event) => onChange({ ...settings, signer_nip: event.target.value })} /></label><label>Tanda tangan (PNG/JPG)<input name="signature" type="file" accept="image/png,image/jpeg" disabled={saving} />{settings.signature_key ? <span className="certificate-signature-preview"><img src={`/api/admin/participants/certificate-settings/signature?v=${encodeURIComponent(settings.signature_key)}`} alt="Tanda tangan yang tersimpan" /><small>Tanda tangan sudah tersimpan. Pilih file baru hanya jika ingin menggantinya.</small></span> : <small>Belum ada tanda tangan tersimpan.</small>}</label></div>{error && <p className="form-message is-error" role="alert">{error}</p>}<footer className="participant-modal__actions"><button type="button" className="button button--secondary" disabled={saving} onClick={onClose}>Batal</button><button type="submit" className="button" disabled={saving}>{saving ? "Menyimpan…" : "Simpan Pengaturan Global"}</button></footer></form></section></ModalPortal>;
-}
-
-function CertificatePreviewModal({ certificate, side, onSideChange, onClose }: { certificate: Certificate; side: "FRONT" | "BACK"; onSideChange: (side: "FRONT" | "BACK") => void; onClose: () => void }) {
+function CertificatePreviewModal({
+  certificate,
+  side,
+  onSideChange,
+  onClose,
+}: {
+  certificate: Certificate;
+  side: "FRONT" | "BACK";
+  onSideChange: (side: "FRONT" | "BACK") => void;
+  onClose: () => void;
+}) {
   const { activeFundingSource } = useActiveFundingSource();
+  const [format, setFormat] = useState<"digital" | "print">("digital");
   const [warning, setWarning] = useState<string | null>(null);
   const previewVersion = useRef(Date.now()).current;
-  const previewUrl = withActiveFundingSource(`/api/admin/participants/certificates/preview-participant/${certificate.participant_id}?side=${side}&v=${previewVersion}`, activeFundingSource);
-  function download() { if (!certificate.certificate_id || !certificate.certificate_number) { setWarning("Isi nomor sertifikat resmi terlebih dahulu."); return; } window.open(withActiveFundingSource(`/api/admin/participants/certificates/${certificate.certificate_id}/download`, activeFundingSource), "_blank", "noopener,noreferrer"); }
-  return <ModalPortal onClose={onClose}><section className="participant-modal certificate-preview-modal" role="dialog" aria-modal="true" aria-labelledby="certificate-preview-title"><header className="participant-modal__header"><div><p className="section-label">Preview Sertifikat</p><h2 id="certificate-preview-title">{certificate.name}</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup preview sertifikat" onClick={onClose}><X /></button></header><div className="certificate-preview-tabs"><button type="button" className={side === "FRONT" ? "is-active" : ""} onClick={() => onSideChange("FRONT")}>DEPAN</button><button type="button" className={side === "BACK" ? "is-active" : ""} onClick={() => onSideChange("BACK")}>BELAKANG</button></div><div className="certificate-preview-frame"><iframe key={side} title={`Preview sertifikat ${side === "FRONT" ? "depan" : "belakang"}`} src={previewUrl} /></div>{warning && <p className="form-message is-error" role="alert">{warning}</p>}<footer className="participant-modal__actions"><button type="button" className="button" onClick={download}>Download Sertifikat</button></footer></section></ModalPortal>;
+  const previewUrl = withActiveFundingSource(
+    `/api/admin/participants/certificates/preview-participant/${certificate.participant_id}?side=${side}&format=${format}&v=${previewVersion}`,
+    activeFundingSource,
+  );
+  function download() {
+    if (!certificate.certificate_id || !certificate.certificate_number) {
+      setWarning("Isi nomor sertifikat resmi terlebih dahulu.");
+      return;
+    }
+    window.open(
+      withActiveFundingSource(
+        `/api/admin/participants/certificates/${certificate.certificate_id}/download?format=${format}`,
+        activeFundingSource,
+      ),
+      "_blank",
+      "noopener,noreferrer",
+    );
+  }
+  return (
+    <ModalPortal onClose={onClose}>
+      <section
+        className="participant-modal certificate-preview-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="certificate-preview-title"
+      >
+        <header className="participant-modal__header">
+          <div>
+            <p className="section-label">Preview Sertifikat</p>
+            <h2 id="certificate-preview-title">{certificate.name}</h2>
+          </div>
+          <button
+            type="button"
+            className="participant-modal__close"
+            aria-label="Tutup preview sertifikat"
+            onClick={onClose}
+          >
+            <X />
+          </button>
+        </header>
+        <div className="certificate-preview-tabs">
+          <button
+            type="button"
+            className={format === "digital" ? "is-active" : ""}
+            onClick={() => setFormat("digital")}
+          >
+            Digital berdesain
+          </button>
+          <button
+            type="button"
+            className={format === "print" ? "is-active" : ""}
+            onClick={() => setFormat("print")}
+          >
+            Cetak putih
+          </button>
+        </div>
+        <div className="certificate-preview-tabs">
+          <button
+            type="button"
+            className={side === "FRONT" ? "is-active" : ""}
+            onClick={() => onSideChange("FRONT")}
+          >
+            DEPAN
+          </button>
+          <button
+            type="button"
+            className={side === "BACK" ? "is-active" : ""}
+            onClick={() => onSideChange("BACK")}
+          >
+            BELAKANG
+          </button>
+        </div>
+        <div className="certificate-preview-frame">
+          <iframe
+            key={`${side}-${format}`}
+            title={`Preview sertifikat ${side === "FRONT" ? "depan" : "belakang"}`}
+            src={previewUrl}
+          />
+        </div>
+        {warning && (
+          <p className="form-message is-error" role="alert">
+            {warning}
+          </p>
+        )}
+        <footer className="participant-modal__actions">
+          <button type="button" className="button" onClick={download}>
+            Download Sertifikat
+          </button>
+        </footer>
+      </section>
+    </ModalPortal>
+  );
 }
 
 function CompletionLetterPreviewModal({ certificate, onClose }: { certificate: Certificate; onClose: () => void }) {
@@ -1046,7 +1166,7 @@ function ParticipantEditor({ id, activeYear, catalog, onCancel, onSaved, onError
   }
   const availableCohorts = catalog.cohorts.filter((cohort) => cohort.training_id === trainingId);
   const modal = <ModalPortal onClose={onCancel}>
-    {!person ? <section className="participant-modal participant-modal--loading" role="dialog" aria-modal="true" aria-label="Memuat data peserta"><button type="button" className="participant-modal__close" aria-label="Tutup edit peserta" onClick={onCancel}><X /></button><p className="muted">Memuat data peserta…</p></section> : <section className="participant-modal" role="dialog" aria-modal="true" aria-labelledby="participant-modal-title"><header className="participant-modal__header"><div><p className="section-label">Edit Peserta</p><h2 id="participant-modal-title">{person.name}</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup edit peserta" onClick={onCancel}><X /></button></header><form className="participant-modal__form" onSubmit={(event) => void submit(event)}><div className="participant-modal__grid"><label>Nama Lengkap<input name="name" defaultValue={person.name} required /></label><label>NIK Lengkap<input name="nik" defaultValue={person.nik} required inputMode="numeric" /></label><label>Tempat Lahir <small>(opsional)</small><input name="birthPlace" defaultValue={person.birth_place} /></label><label>Tanggal Lahir <small>(opsional)</small><DateInput name="birthDate" defaultValue={person.birth_date} /></label><label>Pelatihan<SearchableSelect required value={trainingId} placeholder="Ketik atau pilih pelatihan" options={catalog.trainings.map((training) => ({ value: training.id, label: training.name }))} onValueChange={(value) => { setTrainingId(value); setCohortId(""); }} /></label><label>Angkatan<select required value={cohortId} onChange={(event) => setCohortId(event.target.value)} disabled={!trainingId}><option value="">Pilih angkatan</option>{availableCohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohortDisplayName(cohort)}</option>)}</select></label><label className="participant-modal__address">Alamat <small>(opsional)</small><textarea name="address" defaultValue={person.address ?? ""} rows={3} placeholder="Dapat dilengkapi kemudian" /></label><label className="participant-modal__photo">Foto Peserta <small>(opsional)</small><span className="participant-photo-picker"><span className="participant-photo-picker__preview">{person.photo_key ? <img src={withActiveFundingSource(`/api/admin/participants/participants/${id}/photo`, activeFundingSource)} alt="Foto peserta saat ini" /> : <Image />}</span><span className="participant-photo-picker__copy"><strong>{photoName || "Foto 3 × 4"}</strong><small>JPG atau PNG, maksimal 5 MB. Tampilan akan menyesuaikan rasio 3:4.</small><button type="button" className="button button--secondary button--small" onClick={() => photoInputRef.current?.click()}>{photoName ? "Ganti Foto" : "Pilih Foto"}</button></span><input ref={photoInputRef} className="visually-hidden-file" name="photo" type="file" accept="image/jpeg,image/png" onChange={(event) => setPhotoName(event.target.files?.[0]?.name ?? "")} /></span></label><label className="toggle-row participant-modal__status"><input name="isActive" type="checkbox" defaultChecked={person.is_active === 1} /><span>Status Aktif</span></label></div><footer className="participant-modal__actions"><button type="button" className="button button--secondary" onClick={onCancel}>Batal</button><button className="button"><UserPlus /> Simpan Perubahan</button></footer></form></section>}
+    {!person ? <section className="participant-modal participant-modal--loading" role="dialog" aria-modal="true" aria-label="Memuat data peserta"><button type="button" className="participant-modal__close" aria-label="Tutup edit peserta" onClick={onCancel}><X /></button><p className="muted">Memuat data peserta…</p></section> : <section className="participant-modal" role="dialog" aria-modal="true" aria-labelledby="participant-modal-title"><header className="participant-modal__header"><div><p className="section-label">Edit Peserta</p><h2 id="participant-modal-title">{person.name}</h2></div><button type="button" className="participant-modal__close" aria-label="Tutup edit peserta" onClick={onCancel}><X /></button></header><form className="participant-modal__form" onSubmit={(event) => void submit(event)}><div className="participant-modal__grid"><label>Nama Lengkap<input className="participant-name-input" name="name" defaultValue={person.name.toLocaleUpperCase("id-ID")} required autoCapitalize="characters" /></label><label>NIK Lengkap<input name="nik" defaultValue={person.nik} required inputMode="numeric" /></label><label>Tempat Lahir <small>(opsional)</small><input name="birthPlace" defaultValue={person.birth_place} /></label><label>Tanggal Lahir <small>(opsional)</small><DateInput name="birthDate" defaultValue={person.birth_date} /></label><label>Pelatihan<SearchableSelect required value={trainingId} placeholder="Ketik atau pilih pelatihan" options={catalog.trainings.map((training) => ({ value: training.id, label: training.name }))} onValueChange={(value) => { setTrainingId(value); setCohortId(""); }} /></label><label>Angkatan<select required value={cohortId} onChange={(event) => setCohortId(event.target.value)} disabled={!trainingId}><option value="">Pilih angkatan</option>{availableCohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohortDisplayName(cohort)}</option>)}</select></label><label className="participant-modal__address">Alamat <small>(opsional)</small><textarea name="address" defaultValue={person.address ?? ""} rows={3} placeholder="Dapat dilengkapi kemudian" /></label><label className="participant-modal__photo">Foto Peserta <small>(opsional)</small><span className="participant-photo-picker"><span className="participant-photo-picker__preview">{person.photo_key ? <img src={withActiveFundingSource(`/api/admin/participants/participants/${id}/photo`, activeFundingSource)} alt="Foto peserta saat ini" /> : <Image />}</span><span className="participant-photo-picker__copy"><strong>{photoName || "Foto 3 × 4"}</strong><small>JPG atau PNG, maksimal 5 MB. Tampilan akan menyesuaikan rasio 3:4.</small><button type="button" className="button button--secondary button--small" onClick={() => photoInputRef.current?.click()}>{photoName ? "Ganti Foto" : "Pilih Foto"}</button></span><input ref={photoInputRef} className="visually-hidden-file" name="photo" type="file" accept="image/jpeg,image/png" onChange={(event) => setPhotoName(event.target.files?.[0]?.name ?? "")} /></span></label><label className="toggle-row participant-modal__status"><input name="isActive" type="checkbox" defaultChecked={person.is_active === 1} /><span>Status Aktif</span></label></div><footer className="participant-modal__actions"><button type="button" className="button button--secondary" onClick={onCancel}>Batal</button><button className="button"><UserPlus /> Simpan Perubahan</button></footer></form></section>}
   </ModalPortal>;
   return modal;
 }

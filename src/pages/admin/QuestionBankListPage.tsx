@@ -132,10 +132,10 @@ export function QuestionBankListPage() {
           <div className="bank-list-toolbar">
             <div>
               <h2 id="bank-list-title">Daftar Bank Soal</h2>
-              <p>{pagination.total} bank soal ditemukan</p>
+              {pagination.total > 0 && <p>{pagination.total} bank soal ditemukan</p>}
             </div>
             <label>
-              <span>Cari nama materi</span>
+              <span className="bank-filter-label">Cari nama materi</span>
               <SearchInput
                 value={materialSearch}
                 onValueChange={setMaterialSearch}
@@ -144,17 +144,8 @@ export function QuestionBankListPage() {
             </label>
           </div>
           {loading && <p className="muted">Memuat Bank Soal…</p>}
-          {!loading && banks.length === 0 && (
-            <div className="empty-state">
-              <strong>Belum ada Bank Soal</strong>
-              <p>Buat Bank Soal sesuai materi atau jenis pelatihan.</p>
-            </div>
-          )}
-          {!loading && pagination.total === 0 && (trainingId || materialSearch.trim()) && (
-            <div className="empty-state">
-              <strong>Bank Soal tidak ditemukan</strong>
-              <p>Ubah pilihan Pelatihan atau hapus pencarian nama materi.</p>
-            </div>
+          {!loading && pagination.total === 0 && (
+            <p className="bank-list-empty">Bank soal tidak ditemukan</p>
           )}
           <div className="bank-list">
             {banks.map((bank) => (
@@ -177,7 +168,7 @@ export function QuestionBankListPage() {
               </article>
             ))}
           </div>
-          <Pagination pagination={pagination} itemLabel="bank soal" loading={loading} onPageChange={setPage} />
+          {pagination.total > 0 && <Pagination pagination={pagination} itemLabel="bank soal" loading={loading} onPageChange={setPage} />}
         </section>
 
         <section className="panel" aria-labelledby="create-bank-title">
@@ -187,7 +178,7 @@ export function QuestionBankListPage() {
             onSubmit={(event) => void handleCreate(event)}
           >
             <label>
-              Pelatihan
+              <span className="bank-filter-label">Pelatihan</span>
               <SearchableSelect
                 required
                 placeholder="Ketik atau pilih pelatihan"
@@ -206,7 +197,7 @@ export function QuestionBankListPage() {
                 <strong id="bank-material-picker-title">Pilih Mata Diklat</strong>
                 <div className="bank-material-picker__actions">
                   <button type="button" className="text-button" onClick={() => setSelectedMaterialIds(trainingMaterials.map((material) => material.id))}>Pilih Semua</button>
-                  <button type="button" className="text-button" onClick={() => setSelectedMaterialIds([])}>Batalkan Semua</button>
+                  <button type="button" className="text-button is-danger" onClick={() => setSelectedMaterialIds([])}>Batalkan Semua</button>
                 </div>
               </div>
               <div className="bank-material-picker__list">
@@ -230,7 +221,7 @@ export function QuestionBankListPage() {
             {message && <p className="form-message is-success" role="status">{message}</p>}
             {error && <p className="form-message is-error" role="alert">{error}</p>}
             <button className="button" type="submit" disabled={submitting || !trainingId || trainingMaterials.length === 0 || selectedCreatableCount === 0}>
-              {submitting ? "Menyimpan…" : "+ Buat Bank Soal Terpilih"}
+              {submitting ? "Menyimpan…" : "+ Bank Soal yang Dipilih"}
             </button>
           </form>
         </section>
